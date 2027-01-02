@@ -41,8 +41,6 @@ import type { McpEntry } from '../mcpEntries';
 import { openScopedBridge, restoreScopedBridges, type ScopedBridgeHost } from '../scopedBridgeOpen';
 import { BridgeOptIns } from '../bridgeOptIns';
 import { writeBridgeNote } from '../bridgeNoteWriter';
-import { BRIDGE_FLOW_ENABLED } from '../bridgeFlowSwitch';
-import { openLegacyBridge } from '../legacyBridgeOpen';
 import type { BoardFs, BoardWatch } from '../bridgeBoard';
 import { type CloseOutcome, closeAnywhereOf, closedByRequestOf } from '../bridgeCloseAnywhere';
 import { tellCloseOutcome } from '../bridgeBoardWiring';
@@ -83,8 +81,6 @@ export interface AgentCommandsHost {
   readonly bridgeScopes: BridgeScopes;
   /** The entries of one account that are opened to agents: what a bridge's scope may hold. */
   readonly listBridgeable: (accountId: string) => Promise<readonly McpEntry[]>;
-  /** The switch of the new flow (§4.5). Production leaves it out, so the constant of `bridgeFlowSwitch.ts` decides; a test world turns it on here. */
-  readonly bridgeFlow?: boolean;
   /** The board of the bridges every window holds (F-M7-8): a Close reaches a bridge another window holds. Absent: this window's only. */
   readonly bridgeBoard?: { readonly io: BoardFs; readonly watch: BoardWatch };
 }
@@ -102,20 +98,14 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
   // The scoped Remote Bridge (change 11.1, S1 and S2): one host for the person's open and the restore; the bridges opened and not Closed.
   const scopedHost: ScopedBridgeHost = { agentServer, bridges, sessions: bridgeSessions, scopes: bridgeScopes, listBridgeable, storage, storageDir, refresh: () => provider.refresh(), resolve: resolveExecAuth, writeNote: writeBridgeNote, standingOf: host.standingOf, log: (message) => log.info('bridge', message) };
   const optIns = new BridgeOptIns(storageDir, (message) => log.warn('bridge', message));
-  // On in every build that ships. Off, Open Remote Bridge is the old road (`legacyBridgeOpen.ts`) and nothing is restored.
-  const flowOn = host.bridgeFlow ?? BRIDGE_FLOW_ENABLED;
-  const isOpen = (key: string): boolean => (flowOn ? bridgeSessions.has(key) : bridges.isOpen(key));
-  /** The person's Close, or a check that found the bridge not up: no reconnect, and no restore after a reboot. With the switch off, the old road's stop. */
+  /** The person's Close, or a check that found the bridge not up: no reconnect, and no restore after a reboot. */
   const closeScoped = (accountId: string, serverId: string): Promise<boolean> => {
-    if (!flowOn) {
-      return Promise.resolve(bridges.stop(entityKey(accountId, serverId)));
-    }
     optIns.remove({ accountId, serverId });
     return bridgeSessions.close(entityKey(accountId, serverId));
   };
   // F-M7-8: the person's Close from any window (`bridgeCloseAnywhere.ts`).
   const removeOptIn = (accountId: string, serverId: string): void => optIns.remove({ accountId, serverId });
-  const closeAnywhere = closeAnywhereOf({ flowOn, holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn, board: host.bridgeBoard });
+  const closeAnywhere = closeAnywhereOf({ holdsHere: (key) => bridgeSessions.has(key), closeHere: closeScoped, removeOptIn, board: host.bridgeBoard });
 
   /**
    * Point a WSL shell at the relay, once, and turn the relay on.
@@ -407,9 +397,9 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
     }
     const key = entityKey(accountId, node.id);
 
-    if (isOpen(key)) {
+    if (bridgeSessions.has(key)) {
       const answer = await vscode.window.showQuickPick(['Keep it open', 'Close the bridge'], {
-        title: `"${node.name}" is bridged at ${(flowOn ? bridgeSessions.remotePathFor(key) : bridges.remotePathFor(key)) ?? 'a path it is reconnecting to'}`,
+        title: `"${node.name}" is bridged at ${bridgeSessions.remotePathFor(key) ?? 'a path it is reconnecting to'}`,
       });
       if (answer === 'Close the bridge') {
         await closeScoped(accountId, node.id);
@@ -427,14 +417,9 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
       return;
     }
 
-    if (!flowOn) {
-      // The old road (it forwards to the main broker port; cause D5). The check closes nothing, as before.
-      await openLegacyBridge(scopedHost, accountId, node, details, (remote) => void verifyBridgeSocket(accountId, details, remote, () => Promise.resolve()));
-      return;
-    }
     // The scoped bridge (change 11.1, S1): a listener of this bridge's own behind E1's wall, the scope the person picks, and a note on
-    // the server so `creds` and `creds-mcp` find it with nothing pasted. The old road forwarded to the main broker port with a pasted
-    // token, which handed the server the whole broker (cause D5); it stays only behind the switch.
+    // the server so `creds` and `creds-mcp` find it with nothing pasted. It never forwards to
+    // the main broker port: that would hand the server the whole broker (cause D5).
     const opened = await openScopedBridge(scopedHost, accountId, node, details);
     if (opened !== undefined) {
       optIns.add({ accountId, serverId: node.id });
@@ -725,11 +710,9 @@ export function registerAgentCommands(host: AgentCommandsHost): AgentCommandsApi
 
   register('credSshManager.installCli', () => offerInstall(CREDS_CLI));
 
-  // D8: the bridges opened and not Closed come back, now and at every unlock; with the switch off nothing comes back (§4.5).
-  if (flowOn) {
-    void restoreScopedBridges(scopedHost, optIns);
-    host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
-  }
+  // D8: the bridges opened and not Closed come back, now and at every unlock.
+  void restoreScopedBridges(scopedHost, optIns);
+  host.onDidUnlock?.(() => void restoreScopedBridges(scopedHost, optIns));
   return { closeAnywhere, closedByRequest: closedByRequestOf(removeOptIn) };
 }
 

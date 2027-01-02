@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file whose notes, configs or login fields are malformed is refused before anything is written, in a sync too.
 - Every release now has to bring a vault back from a file in a second, empty VS Code. The help says what a file does not contain.
 
+### Removed — the first way of opening a Remote Bridge (#590)
+
+- Since 1.36.0 *Open Remote Bridge…* opens the bridge with a scope that you pick and a connection of its own. The way before it, which gave the server the whole agent access of the window, was still in the code, switched off. It is gone now. Nothing changes in what you see.
+
 ## [1.38.0] — 2027-01-02 — Fixed — two VS Code windows no longer undo each other's saves; Added — Cassandra, Elasticsearch and ClickHouse, Claude Code in tmux, the SSH agents of every window, a help for everything
 
 **Reload every VS Code window after this update** (#582).
