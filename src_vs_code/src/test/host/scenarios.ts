@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { describeError } from '../../describeError';
+import { theServerLinkIsPostQuantum } from './serverLinkScenario';
 
 /**
  * The scenarios that run INSIDE a real VS Code, against the extension as it ships (`scripts/run-host.cjs`, #501).
@@ -108,6 +109,7 @@ const SCENARIOS: readonly { readonly name: string; readonly run: () => Promise<v
   { name: 'its view container opens and its view takes focus', run: theViewOpens },
   { name: 'its data stays in the editor\'s storage, never in the home folder', run: itsDataStaysInTheEditor },
   { name: 'a new terminal carries CREDS_WINDOW, the extension host\'s pid, for creds-mcp', run: aTerminalIsMarkedForCredsMcp },
+  { name: 'the connection to a vault server is post-quantum, also through a proxy, and a proxy never answers for the server', run: theServerLinkIsPostQuantum },
 ];
 
 /** One scenario, its outcome written to the host's log; the failure, if any, as a line. */

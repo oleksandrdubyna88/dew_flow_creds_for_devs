@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import { ServerTransport } from '../serverTransport';
 import { CLIENT_CONTRACT_VERSION } from '../contractVersion';
 import { StoredAccount } from '../types';
+import { serverLink } from '../vaultServerFetch';
 
 const account: StoredAccount = {
   accountId: 'acct-1',
@@ -10,10 +11,10 @@ const account: StoredAccount = {
   provider: 'microsoft',
 };
 
-const realFetch = globalThis.fetch;
+const realFetch = serverLink.fetch;
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  serverLink.fetch = realFetch;
 });
 
 
@@ -29,7 +30,7 @@ function recordingServer(responses: Array<{ status: number; body?: string; etag?
   const seen: Array<{ method: string; ifMatch: string | null; ifNoneMatch: string | null }> = [];
   let i = 0;
   // eslint-disable-next-line complexity
-  globalThis.fetch = ((_input: unknown, init?: RequestInit) => {
+  serverLink.fetch = ((_input: unknown, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     seen.push({
       method: init?.method ?? 'GET',
@@ -191,7 +192,7 @@ test('a successful write adopts the version the server returned', async () => {
 /** A stub that records what was sent and answers with what a test wants back. */
 function installServer(status: number, contract: string | undefined, body = ''): { sent: Headers[] } {
   const sent: Headers[] = [];
-  globalThis.fetch = ((_input: unknown, init?: RequestInit) => {
+  serverLink.fetch = ((_input: unknown, init?: RequestInit) => {
     sent.push(new Headers(init?.headers));
     const headers = new Headers();
     if (contract !== undefined) {
@@ -225,7 +226,7 @@ test('every request says which contract this extension speaks', async () => {
 /** Like installServer, but it also records the URL each call went to. */
 function installRecordingServer(status: number, body = ''): { urls: string[] } {
   const urls: string[] = [];
-  globalThis.fetch = ((input: unknown) => {
+  serverLink.fetch = ((input: unknown) => {
     urls.push(String(input));
     // 204 has no body by definition, and `new Response('', {status: 204})` THROWS — which the
     // transport would then report as an unreachable server, from a stub that meant to say yes.
@@ -259,7 +260,7 @@ test('a share the recipient already took is NOT reported as withdrawn', async ()
  * says otherwise.</p>
  */
 function recordUrls(urls: string[]): void {
-  globalThis.fetch = ((input: unknown) => {
+  serverLink.fetch = ((input: unknown) => {
     urls.push(String(input));
     return Promise.resolve(new Response(null, { status: 204 }));
   }) as typeof fetch;

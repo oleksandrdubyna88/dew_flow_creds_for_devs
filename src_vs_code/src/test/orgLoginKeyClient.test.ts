@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { OrgLoginKeyClient } from '../orgLoginKeyClient';
 import { StoredAccount } from '../types';
+import { serverLink } from '../vaultServerFetch';
 
 const account: StoredAccount = {
   accountId: 'acct-1',
@@ -9,14 +10,14 @@ const account: StoredAccount = {
   provider: 'microsoft',
 };
 
-const realFetch = globalThis.fetch;
+const realFetch = serverLink.fetch;
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  serverLink.fetch = realFetch;
 });
 
 function answering(status: number, body: unknown, headers: Record<string, string> = {}): void {
-  globalThis.fetch = (() =>
+  serverLink.fetch = (() =>
     Promise.resolve(
       new Response(body === undefined ? '' : JSON.stringify(body), { status, headers }),
     )) as typeof fetch;

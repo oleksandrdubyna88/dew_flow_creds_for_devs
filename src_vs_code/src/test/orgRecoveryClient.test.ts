@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { OrgRecoveryClient } from '../orgRecoveryClient';
 import { StoredAccount } from '../types';
+import { serverLink } from '../vaultServerFetch';
 
 /**
  * The corporate-recovery half of the server API, against a stubbed `fetch`. What matters here
@@ -15,11 +16,11 @@ const account: StoredAccount = {
   provider: 'microsoft',
 };
 
-const realFetch = globalThis.fetch;
+const realFetch = serverLink.fetch;
 
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  serverLink.fetch = realFetch;
 });
 
 interface Seen {
@@ -53,7 +54,7 @@ function record(seen: Seen[], input: unknown, init: RequestInit): void {
 }
 
 function respondWith(status: number, body: unknown, seen: Seen[] = []): Seen[] {
-  globalThis.fetch = ((input: unknown, init: RequestInit = {}) => {
+  serverLink.fetch = ((input: unknown, init: RequestInit = {}) => {
     record(seen, input, init);
     return Promise.resolve(new Response(bodyFor(status, body), { status }));
   }) as typeof fetch;
@@ -96,7 +97,7 @@ test('the config carries the id of the published set-up; an older server sends n
 });
 
 test('the target vault comes back with its ETag, so the write-back can be conditional', async () => {
-  globalThis.fetch = (() =>
+  serverLink.fetch = (() =>
     Promise.resolve(
       new Response('the-ciphertext', { status: 200, headers: { ETag: '"abc123"' } }),
     )) as typeof fetch;

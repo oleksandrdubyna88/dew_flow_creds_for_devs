@@ -3,6 +3,7 @@ import { CorpApiClient } from './corpApiClient';
 import { ServerMetrics, isServerMetrics } from './serverMetricsPage';
 import { StoredAccount } from './types';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
+import type { VaultRequest } from './vaultServerFetch';
 
 /**
  * Why a metrics read did not answer.
@@ -205,7 +206,7 @@ export class OrgRecoveryClient {
     this.api = new CorpApiClient(location, tokenFor, timeoutMs, standing);
   }
 
-  private request(account: StoredAccount, path: string, init: RequestInit = {}): Promise<Response> {
+  private request(account: StoredAccount, path: string, init: VaultRequest = {}): Promise<Response> {
     return this.api.request(account, path, init);
   }
 

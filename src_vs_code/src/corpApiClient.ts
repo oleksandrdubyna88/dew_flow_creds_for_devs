@@ -3,6 +3,7 @@ import { describeError } from './describeError';
 import { HearStanding, UNHEARD, tellStanding } from './serverStanding';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './serverTransport';
 import { StoredAccount } from './types';
+import { VaultRequest, serverLink } from './vaultServerFetch';
 
 /**
  * The request plumbing every corporate client shares: the URL, the bearer and contract headers,
@@ -38,7 +39,7 @@ export class CorpApiClient {
    * server refuses a client too old to read its policy — without it the floor cannot be applied,
    * and an old client would be served a document it will ignore.
    */
-  static headersFor(init: RequestInit, token: string): Headers {
+  static headersFor(init: VaultRequest, token: string): Headers {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
     headers.set(CONTRACT_HEADER, String(CLIENT_CONTRACT_VERSION));
@@ -59,7 +60,7 @@ export class CorpApiClient {
   async request(
     account: StoredAccount,
     path: string,
-    init: RequestInit = {},
+    init: VaultRequest = {},
     timeoutMs?: number,
   ): Promise<Response> {
     const token = await this.tokenFor(account);
@@ -69,7 +70,7 @@ export class CorpApiClient {
     const headers = CorpApiClient.headersFor(init, token);
     const askedAt = performance.now();
     try {
-      const response = await fetch(this.url(path), {
+      const response = await serverLink.fetch(this.url(path), {
         ...init,
         headers,
         signal: AbortSignal.timeout(this.deadline(timeoutMs)),

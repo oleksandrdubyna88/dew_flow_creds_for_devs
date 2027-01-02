@@ -20,6 +20,7 @@ import {
   isShareItem,
 } from './types';
 import { ShareOutcome, VaultTransport } from './vaultTransport';
+import { VaultRequest, serverLink } from './vaultServerFetch';
 
 /**
  * Talks to the Cred Vault Server (see `cred-vault-server/`): an
@@ -48,7 +49,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
  * rather than misreading a response one day and calling it a sync failure. See
  * `contractVersion.ts` for why it exists before anything is broken.</p>
  */
-function requestHeaders(init: RequestInit & { rawBody?: string }, token: string): Headers {
+function requestHeaders(init: VaultRequest & { rawBody?: string }, token: string): Headers {
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
   headers.set(CONTRACT_HEADER, String(CLIENT_CONTRACT_VERSION));
@@ -225,7 +226,7 @@ export class ServerTransport implements VaultTransport {
   private async request(
     account: StoredAccount,
     path: string,
-    init: RequestInit & { rawBody?: string } = {},
+    init: VaultRequest & { rawBody?: string } = {},
   ): Promise<Response> {
     const token = await this.tokenFor(account);
     if (token === undefined) {
@@ -237,8 +238,8 @@ export class ServerTransport implements VaultTransport {
     const askedAt = performance.now();
     let response: Response;
     try {
-      response = await fetch(this.url(path), {
-        ...init,
+      response = await serverLink.fetch(this.url(path), {
+        method: init.method,
         headers,
         body: init.rawBody ?? init.body,
         signal: AbortSignal.timeout(this.timeoutMs),

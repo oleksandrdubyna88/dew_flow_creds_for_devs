@@ -1,3 +1,5 @@
+import { serverLink } from './vaultServerFetch';
+
 /**
  * What the vault server says a client needs before it can sign in.
  *
@@ -81,7 +83,7 @@ export class ClientConfigCache {
 
 /** A fetcher with a deadline, so a hung server cannot stall a sign-in. */
 export function defaultConfigFetcher(url: string): Promise<Response> {
-  return fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  return serverLink.fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
 function isLoopbackHost(hostname: string): boolean {
