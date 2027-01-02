@@ -4,6 +4,8 @@
 //
 // And one storage for every window (#582): what one window saved outlives a write of another, a restart and a reinstall.
 //
+// And a vault from a file (#632): a second editor, which has nothing of the first, gets everything back and keeps it through a restart.
+//
 // The windows run src/test/host/twoWindows.ts, bundled into an extension of its own: the product's lock and wiring, a vault made here,
 // a PIN "typed" by the scenario. NEVER A REAL VAULT: the editor's folders and HOME belong to this run, as in run-host.cjs. Nothing is
 // retried. The exit code is the answer: a window that does not start, a wrong state and a missing answer are all non-zero.
@@ -35,10 +37,10 @@ async function until(ready, what, ms) {
 }
 
 /** The vault of the scenario, and the PIN that opens it: made here, used once, removed with the folder. */
-function writeVault(orders) {
+function writeVault(orders, accountId = 'two-windows') {
   const { encryptJsonWrapped } = require(join(ROOT, 'out', 'cryptoUtils.js'));
   const { wrapWithPin } = require(join(ROOT, 'out', 'keyWrap.js'));
-  const account = { accountId: 'two-windows', email: 'me@corp.test', provider: 'google' };
+  const account = { accountId, email: 'me@corp.test', provider: 'google' };
   const pin = crypto.randomBytes(12).toString('hex');
   const master = crypto.randomBytes(32);
   const content = encryptJsonWrapped({ nodes: [] }, master, [wrapWithPin(master, account.accountId, pin, Date.now())]);
@@ -70,6 +72,7 @@ async function editorOf(scope) {
   fs.writeFileSync(join(userData, 'User', 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'window.restoreWindows': 'none', 'window.confirmBeforeClose': 'never', 'extensions.autoUpdate': false }));
   const installed = spawnSync(cli, [...base, '--install-extension', packageExtension(ownedDir(scope, 'two-src')), '--force'], { env, encoding: 'utf8' });
   assert.equal(installed.status, 0, `the test extension could not be installed: ${installed.stdout}${installed.stderr}`);
+  scope.after(() => stopEditor(userData)); // on every way out, a signal too, and before the folders go
   return { exe, base, env, orders, userData, workspaces: ownedDir(scope, 'two-ws') };
 }
 
@@ -163,6 +166,30 @@ async function saves(editor) {
   say('the saves outlive a restart, and the loss of the folder that a reinstall deletes');
 }
 
+/** A vault goes from one computer to a new one in a file (#632): nothing else is carried over, as after a reinstall of the system. */
+async function reinstall(old, editorOfNew) {
+  const { WHOLE } = require(join(ROOT, 'out', 'test', 'restoreValues.js'));
+  const before = await open(old, 'old');
+  await before('fill');
+  await before('copy');
+  await restart(old, before);
+  const fresh = await editorOfNew();
+  for (const name of ['vault.json', 'carried.enc']) fs.copyFileSync(join(old.orders, name), join(fresh.orders, name));
+  fs.rmSync(old.userData, { recursive: true });
+
+  const first = await open(fresh, 'new');
+  assert.deepEqual((await first('whole')).value, { rows: [], values: {} }, 'the new computer is not empty');
+  assert.deepEqual((await first('restore')).value, [], 'the restore said an error');
+  assert.deepEqual((await first('whole')).value, WHOLE, 'the restore did not bring everything');
+  fs.rmSync(join(fresh.orders, 'carried.enc'));
+  await restart(fresh, first);
+  const again = await open(fresh, 'new');
+  assert.deepEqual((await again('whole')).value, WHOLE, 'what was restored did not outlive a restart');
+  await again('saveEntry');
+  assert.deepEqual((await again('names')).value.filter((name) => name === 'new'), ['new'], 'the restored vault takes no new entry');
+  say('a vault comes back from a file on a new computer, whole, and outlives a restart there');
+}
+
 /** Quit the whole editor the way a person does, so that it writes its storage. */
 async function restart(editor, window) {
   await window('quit');
@@ -175,16 +202,21 @@ async function main(scope) {
     return 64;
   }
   const editor = await editorOf(scope);
-  scope.after(() => stopEditor(editor.userData)); // on every way out, a signal too, and before the folders go
+  let fresh;
   try {
     await scenario(editor, writeVault(editor.orders));
     await restart(editor, (op) => order(editor, 'A', op)); // the scenario leaves it open
     await saves(editor);
+    await restart(editor, (op) => order(editor, 'A', op));
+    writeVault(editor.orders, 'reinstalled');
+    await reinstall(editor, async () => (fresh = await editorOf(scope)));
     console.log('two real windows: passed');
     return 0;
   } catch (reason) {
     console.error(`two real windows: FAILED: ${reason instanceof Error ? reason.message : String(reason)}`);
-    for (const name of fs.readdirSync(editor.orders).filter((one) => one.endsWith('.log'))) console.error(`--- ${name}\n${fs.readFileSync(join(editor.orders, name), 'utf8')}`);
+    for (const { orders } of [editor, fresh].filter(Boolean)) {
+      for (const name of fs.readdirSync(orders).filter((one) => one.endsWith('.log'))) console.error(`--- ${name}\n${fs.readFileSync(join(orders, name), 'utf8')}`);
+    }
     return 1;
   }
 }

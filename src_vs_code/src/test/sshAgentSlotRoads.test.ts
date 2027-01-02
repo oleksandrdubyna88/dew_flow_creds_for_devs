@@ -173,6 +173,13 @@ const KNOWN: Known = {
       'dropAbsentKinds → SECRET_KINDS in ForOfStatement',
     ],
   },
+  'backupBundleType.ts': {
+    why: 'asks of every map of a file that came in whether it holds text only; reaches no keychain',
+    sites: [
+      '(top level) → SECRET_KINDS in ImportSpecifier',
+      'isBackupBundle → SECRET_KINDS.every(({ bundleKey }) => v[bundleKey] === undefined || allStrings(v[bundleKey]))',
+    ],
+  },
   'sshAgentReconcile.ts': {
     why: 'compares a keychain event with the slot of a served or waiting key; writes nothing',
     sites: ['touchesSlot → privateKeySecretKey(accountId, entityId)', 'isWaitingSlot → privateKeySecretKey(entry.accountId, id)'],

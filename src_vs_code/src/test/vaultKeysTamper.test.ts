@@ -22,7 +22,7 @@ test('an intact vault unlocks and IS cached', async () => {
   const { keys, cache } = await keysHolding(PIN);
   const { content } = vaultWithTwoWraps();
 
-  const key = await keys.unlock(ACCOUNT, content, { interactive: false });
+  const key = await keys.unlock(ACCOUNT, content, { interactive: false, ownVault: true });
 
   assert.notEqual(key, undefined, 'the ordinary case still works');
   assert.equal(cache.size, 1, 'and the key is remembered');
@@ -58,7 +58,7 @@ test('a WARM CACHE does not excuse a file that changed underneath it', async () 
   const { keys, cache } = await keysHolding(PIN);
   const { content } = vaultWithTwoWraps();
 
-  assert.notEqual(await keys.unlock(ACCOUNT, content, { interactive: false }), undefined);
+  assert.notEqual(await keys.unlock(ACCOUNT, content, { interactive: false, ownVault: true }), undefined);
   assert.equal(cache.size, 1, 'warm');
 
   const env = JSON.parse(content) as Record<string, unknown>;
@@ -66,7 +66,7 @@ test('a WARM CACHE does not excuse a file that changed underneath it', async () 
   delete env.mac;
 
   await assert.rejects(
-    keys.unlock(ACCOUNT, JSON.stringify(env), { interactive: false }),
+    keys.unlock(ACCOUNT, JSON.stringify(env), { interactive: false, ownVault: true }),
     (e: unknown) => (e as { kind?: string }).kind === 'tampered',
     'a cache hit is still a file that has to verify',
   );
