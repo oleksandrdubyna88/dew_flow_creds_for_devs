@@ -371,8 +371,10 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
         result is { Status: MemberLookup.Found, Record: { } record } ? [record] : [];
 
     /// <summary>
-    /// Delete the record — <c>DELETE /api/vault</c> takes it with the vault, so the registry cannot
-    /// outgrow the people it describes. <b>The caller holds the per-person gate</b>
+    /// Delete the record of a person about whom no administrator decided anything — <c>DELETE /api/vault</c>
+    /// takes it with the vault, so the registry cannot outgrow the people it describes. A record with
+    /// a decision in it stays, and so does one that cannot be read: without it the next sync registers
+    /// the person anew, with the rights of a member (#620). <b>The caller holds the per-person gate</b>
     /// (<see cref="VaultStore.GateFor"/>), the same one the writes take: a delete landing between an
     /// upsert's read and its move would be undone by the move.
     /// </summary>
@@ -390,16 +392,16 @@ public sealed class OrgMembersStore(string dataDir, ILogger<OrgMembersStore> log
     /// removes it. That line is therefore the operator's ONE signal about the state, so it is at Error and
     /// names the person — a warning without a name is a line nobody acts on.</para>
     /// </remarks>
-    public void RemoveWhileGateHeld(string email)
+    public void RemoveIfUntouchedWhileGateHeld(string email)
     {
         var normalized = MemberRecord.Normalize(email);
         var key = VaultStore.KeyFor(normalized);
         try
         {
-            var path = TargetFor(key, normalized).FilePath;
-            if (File.Exists(path))
+            var target = TargetFor(key, normalized);
+            if (ReadFromDisk(target) is { Status: MemberLookup.Found, Record: { } record } && record.IsUntouched())
             {
-                File.Delete(path);
+                File.Delete(target.FilePath);
             }
             _cache.TryRemove(key, out _);
         }
