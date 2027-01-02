@@ -255,7 +255,7 @@ const NOTICES: Readonly<Record<ConflictWinner, (name: string) => string>> = {
     + 'was kept. What this machine had is now its newest previous version, still sealed under the PIN it was saved with — '
     + 'open it with that PIN to compare, or Restore This Version….',
   'authenticator-back': (name) =>
-    `${name} opens with a fingerprint or a security key again: another machine changed it at the same time as they were removed `
+    `${name} has a fingerprint or a security key again: another machine changed it at the same time as they were removed `
     + 'here, and the other machine’s version was kept. Run Remove Fingerprints and Security Keys… on it again. What this machine '
     + 'had is now its newest previous version, sealed under its PIN.',
   'protect-over-remote': (name) =>

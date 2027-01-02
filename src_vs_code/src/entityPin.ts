@@ -210,15 +210,17 @@ export async function unprotectEntity(
   accountId: string,
   entityId: string,
   by: Opener,
-  /** `since`: `pinEpoch()` from before the question; a lock or a sign-out after it leaves everything as it was (#446). */
+  /** `since`: `pinEpoch()` from before the question; a lock or a sign-out after it, and before the first write, leaves everything as it was (#446). */
   options: { readonly keepDamaged?: boolean; readonly since?: number } = {},
 ): Promise<UnprotectResult> {
+  const stillOpen = (): void => refuseAfterLock(options.since, () => storage.getNode(accountId, entityId)?.name ?? entityId);
   for (let turn = 0; turn < TURNS; turn += 1) {
+    stillOpen(); // before the PIN is tried, so it is no wrong guess, and before damaged values are named
     const before = await entryAsRead(storage, accountId, entityId);
     const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
     refuseDamaged(live.damaged, options.keepDamaged === true);
     const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
-      refuseAfterLock(options.since, () => storage.getNode(accountId, entityId)?.name ?? entityId);
+      stillOpen();
       for (const [slot, value] of live.opened) {
         await slot.store(storage, accountId, entityId, value);
       }

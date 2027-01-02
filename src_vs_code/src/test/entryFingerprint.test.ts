@@ -485,6 +485,23 @@ test('a lock in the middle of a folder run stops it with the count, and running 
   assert.deepEqual(await enrolledIn(p), [ENTRY, 'e2', 'odd']);
 });
 
+test('an entry that holds another entry\'s values does not have the authenticator already: the folder run gives it its own', async () => {
+  const on = disk(await folderOf());
+  const browser = new Browser();
+  const p = personAt(on, browser);
+  const run = async (): Promise<void> => {
+    p.types.push(PIN, undefined);
+    p.picks.push('This computer');
+    await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+  };
+  await run();
+  for (const slot of ['Notes', 'Password'] as const) {
+    await p.w.storage[`set${slot}`](ACCOUNT, 'e2', await p.w.storage[`get${slot}`](ACCOUNT, ENTRY));
+  }
+  await run();
+  assert.match(p.s.infos[1], /^Added to 1 entry in "Servers"\. 1 entry had it already\./);
+});
+
 // ---- the PIN ----
 
 test('the PIN typed for these commands is written nowhere, and what the browser released is zeroed', async () => {

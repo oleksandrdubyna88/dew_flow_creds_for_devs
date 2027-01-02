@@ -3160,7 +3160,7 @@ Nothing to set up. The PIN needs at least 4 characters. It is not the sync PIN, 
 
 **With a fingerprint or a security key:** right-click the protected entry -> **Add Fingerprint or Security Key…**, type its PIN, choose the key and touch it in the browser tab that opens. The entry then asks how to open it, and the PIN goes on working. One touch opens only the entry you asked for. Windows Hello is offered on Windows only and works on that computer only. A security key works on every computer. Chrome or Edge is needed. For a folder there is **Add Fingerprint or Security Key to Every Protected Entry…**. **Remove Fingerprints and Security Keys…** takes them off again.
 
-**To take the PIN off:** right-click the entry -> **Remove PIN Protection…**, and type the PIN. To choose another PIN, then run **Protect with a PIN…** again.
+**To take the PIN off:** right-click the entry -> **Remove PIN Protection…**, and type the PIN or touch a key that you added. To choose another PIN, then run **Protect with a PIN…** again.
 
 **Who cannot use the entry:**
 

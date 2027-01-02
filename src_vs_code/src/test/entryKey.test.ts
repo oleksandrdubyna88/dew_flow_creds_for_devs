@@ -387,6 +387,16 @@ test('a lock while the authenticator is asked opens nothing and remembers nothin
   assert.equal(on.copies.length, 0, 'an authenticator was added after the lock, or after another window took all of them away');
 });
 
+test('a removal of the protection that a lock overtook opens nothing: no wrong PIN is counted, and nothing is changed', async () => {
+  const on = disk(await enrolledEntry());
+  const w = windowOver(on);
+  const since = w.session.pinEpoch();
+  w.session.forgetAllPins();
+  const writes = on.copies.length;
+  await assert.rejects(w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, 'not the pin', { since }), /locked/);
+  assert.equal(on.copies.length, writes);
+});
+
 test('the typed PIN is a guess that is counted, and an entry it does not open whole is refused by name', async () => {
   const on = disk(await enrolledEntry());
   const w = windowOver(on);
@@ -543,7 +553,7 @@ test('where a fingerprint was removed and another computer\'s later edit brings 
     const said = await synced(here, there);
     assert.deepEqual(idsOf((await heldIn(here.now())).notes), ['notebook'], 'the fingerprint did not come back, so there is nothing to say');
     assert.deepEqual(said.map(({ won }) => won), ['authenticator-back'], `the edited computer synced first: ${editedFirst}`);
-    assert.match(conflictNotice(said[0]), /opens with a fingerprint or a security key again.*Run Remove Fingerprints and Security Keys/);
+    assert.match(conflictNotice(said[0]), /prod-db.* has a fingerprint or a security key again.*Run Remove Fingerprints and Security Keys/);
   }
 });
 

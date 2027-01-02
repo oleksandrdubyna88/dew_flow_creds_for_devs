@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { AddingTo, withOneToAdd } from './authenticatorPick';
 import { liveValues } from './entryHeader';
-import { HeaderChange, Released, TypedPin, addAuthenticator, checkTypedPin, offered } from './entryOpeners';
+import { HeaderChange, Released, TypedPin, addAuthenticator, checkTypedPin, releasedKey } from './entryOpeners';
 import { plainName } from './entryTouches';
 import { SiblingTry, attemptEach, coolingAmong, coolingReason } from './pinAttempts';
 import type { PinCommandDeps } from './pinCommands';
@@ -49,7 +49,7 @@ export async function addToFolder(folder: TreeNode, deps: PinCommandDeps): Promi
   }
   const count = entriesOf(found.typed.length);
   const adding: AddingTo = { name: folder.name, since, storage: deps.storage, accountId: deps.accountId, title: `Add which one to ${count}?`, what: `One touch adds it to ${count} in "${folder.name}".` };
-  const report = await withOneToAdd(adding, (released) => run(folder.name, found, released, deps));
+  const report = await withOneToAdd(adding, (released) => run(folder.name, found, released, since, deps));
   if (report !== undefined) {
     deps.refresh();
     void vscode.window.showInformationMessage(report);
@@ -132,8 +132,15 @@ function foundOrSaid(folderName: string, found: Found, left: readonly Protected[
     void vscode.window.showInformationMessage([`Nothing was added in "${folderName}".`, ...found.skipped].join(' '));
     return undefined;
   }
-  found.skipped.push(...left.map(({ name }) => `"${name}" was skipped: its PIN was not typed.`));
+  found.skipped.push(...notTyped(left));
   return found;
+}
+
+function notTyped(left: readonly Protected[]): readonly string[] {
+  if (left.length === 0) {
+    return [];
+  }
+  return [left.length === 1 ? `${namesOf(left)} was skipped: its PIN was not typed.` : `${namesOf(left)} were skipped: their PINs were not typed.`];
 }
 
 /** An entry that waits after wrong PINs takes no PIN yet, so the folder's question stops. */
@@ -186,20 +193,21 @@ function namesOf(left: readonly Protected[]): string {
 
 type One = 'added' | 'there' | 'stopped' | { readonly not: string };
 
-async function run(folderName: string, found: Found, released: Released, deps: PinCommandDeps): Promise<string> {
+async function run(folderName: string, found: Found, released: Released, since: number, deps: PinCommandDeps): Promise<string> {
   const notes: string[] = [];
   const counts = { added: 0, there: 0 };
   const stopped = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Adding to the entries in "${folderName}"…`, cancellable: true },
     async (progress, cancel): Promise<string | undefined> => {
       for (const [at, typed] of found.typed.entries()) {
-        if (cancel.isCancellationRequested) {
-          return 'you cancelled it';
+        const ended = endedBy(cancel, since);
+        if (ended !== undefined) {
+          return ended;
         }
         progress.report({ message: `${at + 1} of ${found.typed.length} — ${typed.at.entryName}` });
         const one = await addedTo(typed, released, deps, notes);
         if (one === 'stopped') {
-          return 'the vault was locked';
+          return LOCKED;
         }
         count(one, counts, notes);
       }
@@ -207,6 +215,15 @@ async function run(folderName: string, found: Found, released: Released, deps: P
     },
   );
   return summary(folderName, found, counts, notes, stopped);
+}
+
+const LOCKED = 'the vault was locked';
+
+function endedBy(cancel: vscode.CancellationToken, since: number): string | undefined {
+  if (cancel.isCancellationRequested) {
+    return 'you cancelled it';
+  }
+  return pinEpoch() === since ? undefined : LOCKED;
 }
 
 function count(one: Exclude<One, 'stopped'>, counts: { added: number; there: number }, notes: string[]): void {
@@ -234,9 +251,11 @@ async function addedOrThere(typed: TypedPin, released: Released, deps: PinComman
   return (await hasIt(typed, released, deps)) ? 'there' : addAuthenticator(deps.storage, typed, released);
 }
 
-async function hasIt({ at }: TypedPin, released: Released, deps: PinCommandDeps): Promise<boolean> {
-  const offer = await offered(deps.storage, at.accountId, at.entityId);
-  return offer.kind === 'authenticators' && offer.authenticators.some(({ id }) => id === released.credentialId);
+/** Whether the authenticator opens this very entry now: an item that only has its id can have come with another entry's values. */
+async function hasIt({ at }: TypedPin, { credentialId, prfSecret }: Released, deps: PinCommandDeps): Promise<boolean> {
+  const key = await releasedKey(deps.storage, at.accountId, at.entityId, credentialId, prfSecret);
+  key?.forget();
+  return key !== undefined;
 }
 
 function summary(folderName: string, found: Found, counts: { added: number; there: number }, notes: readonly string[], stopped: string | undefined): string {
