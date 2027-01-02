@@ -4,7 +4,7 @@ import { StorageManager } from './storageManager';
 import type { ShareInboxDeps } from './shareInbox';
 import { recordOrigin, resolveOrigin } from './shareOrigin';
 import { InPlaceUpdate, updateInPlace } from './shareUpdateSeal';
-import { EntryWriter, writerFor, writerForNew } from './entryWriter';
+import { EntryWriter, whileAsDecided, writerFor, writerForNew } from './entryWriter';
 import { NOTHING_OPENED } from './editPrefill';
 import { isMarked, sealingForNew } from './sealingAtWrite';
 import { lockedSlotCount } from './entityPin';
@@ -89,7 +89,7 @@ export async function landShare(deps: ShareInboxDeps, share: OwnedShare, receive
   }
   const unreadablePayment = await writeArrival(deps, share, arrival);
   await changeIn<Record<string, string>>(deps.state, ORIGINS_KEY, (now = {}) => recordOrigin(now, share.item.fromEmail, payload.node.id, arrival.node.id));
-  await settleShare(deps, share, arrival.payload, arrival.node, unreadablePayment);
+  await settleShare(deps, share, arrival.node, unreadablePayment);
   return 'landed';
 }
 
@@ -209,21 +209,30 @@ async function arrivingForUpdate(share: OwnedShare, payload: SharePayload, decis
 /**
  * The update, decided and not yet written. The share's missing folders are written only if the entry is
  * placed in them — an entry that already sits in a folder keeps it — and only then, just before its node.
+ *
+ * <p>The one REMOVAL on this path: a payload without a password clears the one the entry had, after the node, which no
+ * longer claims it. `deletePassword`, not `setPassword(undefined)` — which KEEPS; for as long as that was written here, a
+ * password its sender had taken away stayed with the recipient. Node and removal stand in one turn with the check that the
+ * entry is still protected as the update was decided for (`whileAsDecided`, #290).</p>
  */
 function updatedArrival(
   deps: ShareInboxDeps, share: OwnedShare, landing: Landing, chain: PlannedChain, arriving: SharePayload, update: InPlaceUpdate, folder: SettledPin,
 ): Arrival {
+  const { accountId } = share;
+  const { id } = update.node;
+  // Moved into a folder that asks: sealed under the folder's PIN before the first write, and marked after
+  // the node (`applyCreatePin` — its sweep seals what the update left plain, its history pass the revision).
+  const sealing = folder.kind === 'pin' ? sealingForNew(folder) : update.sealing;
   const usesChain = landing.creates.length > 0 && update.node.parentId === chain.parentId;
   return {
     payload: arriving,
     node: update.node,
-    // Moved into a folder that asks: sealed under the folder's PIN before the first write, and marked after
-    // the node (`applyCreatePin` — its sweep seals what the update left plain, its history pass the revision).
-    store: folder.kind === 'pin' ? writerFor(deps.storage, share.accountId, update.node.id, sealingForNew(folder), NOTHING_OPENED) : update.store,
-    writeNode: async () => {
+    store: writerFor(deps.storage, accountId, id, sealing, NOTHING_OPENED),
+    writeNode: () => whileAsDecided(deps.storage, accountId, id, sealing, async () => {
       await (usesChain ? chain.write() : Promise.resolve());
-      await deps.storage.updateNode(share.accountId, update.node);
-    },
+      await deps.storage.updateNode(accountId, update.node);
+      await (arriving.secrets.password === undefined ? deps.storage.deletePassword(accountId, id) : Promise.resolve());
+    }),
     settled: folder,
   };
 }
@@ -389,20 +398,9 @@ async function writePayment(store: EntryWriter, accountId: string, id: string, p
 }
 
 /**
- * After the node: the one removal, then the share consumed — or KEPT, said, when its payment record could
- * not be read.
- *
- * <p>The one REMOVAL on this path: an update whose payload carries no password clears the one the entry had,
- * and by here the node no longer claims it. `deletePassword`, not `setPassword(undefined)` — which KEEPS. The
- * comment above was written as if it deleted, and for as long as that was wrong this branch did nothing at
- * all: a sender who removed a password and re-shared as an update left the old credential on the recipient's
- * machine indefinitely. Found by an audit of the write paths; the asymmetry is documented in
- * `storageManager.setPassword` and asserted in `writeOrderPaths.test.ts`.</p>
+ * After everything is written: the share consumed — or KEPT, said, when its payment record could not be read.
  */
-async function settleShare(deps: ShareInboxDeps, share: OwnedShare, payload: SharePayload, node: TreeNode, unreadablePayment: boolean): Promise<void> {
-  if (payload.secrets.password === undefined) {
-    await deps.storage.deletePassword(share.accountId, node.id);
-  }
+async function settleShare(deps: ShareInboxDeps, share: OwnedShare, node: TreeNode, unreadablePayment: boolean): Promise<void> {
   if (unreadablePayment) {
     // Reported, never silent. Both reviewers rejected the silent drop independently and were right about the
     // half I had wrong: keeping the ENTRY is justified, being quiet about a dropped card is not. And the

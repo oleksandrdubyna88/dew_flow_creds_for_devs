@@ -1,7 +1,7 @@
 import { lockedSlotCount, protectEntity } from './entityPin';
-import { PinGate, PinOpen, openStored } from './pinGate';
+import { PinGate, PinOpen, interruptedReason, openStored } from './pinGate';
 import { dropStaleKey, keepKeyNotPin } from './entryHeader';
-import { grantedOpener } from './pinSession';
+import { grantedOpener, pinEpoch } from './pinSession';
 import { SECRET_SLOTS } from './entitySlots';
 import { StorageManager } from './storageManager';
 import { EntityMetadata } from './types';
@@ -51,6 +51,7 @@ export async function admit(
     await repairFalseMark(storage, accountId, entityId);
     return released(storage, accountId, entityId, gate);
   }
+  const since = pinEpoch();
   await dropStaleKey(storage, accountId, entityId);
   const admission = decided(await openStored(locked, gate));
   if (admission.kind !== 'in') {
@@ -58,6 +59,10 @@ export async function admit(
   }
   await keepKeyNotPin(storage, accountId, entityId);
   await healProtected(storage, accountId, entityId);
+  // Both take their seconds (scrypt), and a lock during them closed the entry again: nothing is left to read it with.
+  if (pinEpoch() !== since) {
+    return { kind: 'refused', reason: interruptedReason(gate.entryName) };
+  }
   return released(storage, accountId, entityId, gate);
 }
 

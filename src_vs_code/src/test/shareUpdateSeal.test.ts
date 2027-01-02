@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { protectEntity } from '../entityPin';
+import { addAuthenticator, checkTypedPin } from '../entryOpeners';
+import { forgetAllPins, pinEpoch } from '../pinSession';
 import { readSecret, unlockSecret } from '../secretEnvelope';
 import { ui, RECIPIENT, PIN, payloadFor, sealedShare, world } from './shareWorld';
 import type { World } from './shareWorld';
@@ -184,6 +186,47 @@ test('a share update whose entry is protected by another window between the deci
   assert.equal(w.storage.getNode(RECIPIENT.accountId, id)?.name, 'prod api', 'the node was rebuilt from the update anyway');
   assert.equal(w.removed.length, consumed, 'the share was consumed though nothing was stored');
   assert.match(ui.errors.join(' '), /"prod api" was protected with a PIN — in another window or by a sync/, 'the person was not told');
+});
+
+test('a share update that brings no password deletes none when the entry is protected, or locked again, after the update was decided', async () => {
+  const key = { credentialId: 'laptop', label: 'laptop', rpId: 'localhost', prfSecret: Buffer.alloc(32, 7) };
+  const protect = async (w: World, id: string): Promise<void> => {
+    await protectEntity(w.storage, RECIPIENT.accountId, id, ENTRY_PIN);
+    await w.storage.updateDetailsFields(RECIPIENT.accountId, id, { pinProtected: true });
+  };
+  const withAuthenticator = async (w: World, id: string): Promise<void> => {
+    await protect(w, id);
+    const at = { accountId: RECIPIENT.accountId, entityId: id, entryName: 'prod api' };
+    const checked = await checkTypedPin(w.storage, at, ENTRY_PIN, pinEpoch());
+    assert.ok(checked.kind === 'checked');
+    assert.equal((await addAuthenticator(w.storage, checked.typed, key)).kind, 'done');
+  };
+  const cases = [
+    { before: (): Promise<void> => Promise.resolve(), after: protect, inputs: [PIN], says: /was protected with a PIN/ },
+    { before: withAuthenticator, after: () => Promise.resolve(forgetAllPins()), inputs: [PIN, ENTRY_PIN], says: /locked again/ },
+  ];
+  for (const { before, after, inputs, says } of cases) {
+    const { w, id } = await acceptedCopy();
+    await before(w, id);
+    const consumed = w.removed.length;
+    const record = w.storage.recordRevision.bind(w.storage);
+    w.storage.recordRevision = async (a, e, revision) => {
+      await record(a, e, revision);
+      await after(w, id);
+    };
+    const payload = payloadFor('prod api v2', 'sender-side-id');
+
+    ui.inputs = inputs;
+    ui.warningAnswer = 'Update it';
+    await w.inbox.acceptOne(sealedShare({ ...payload, secrets: { ...payload.secrets, password: undefined } }, PIN));
+
+    assert.equal(readSecret(await w.storage.getPassword(RECIPIENT.accountId, id)).kind, 'locked', 'the password was deleted');
+    const kept = w.storage.getNode(RECIPIENT.accountId, id);
+    assert.ok(kept !== undefined, "the entry vanished");
+    assert.deepEqual([kept.name, kept.details?.pinProtected], ['prod api', true], 'the node was rebuilt from the update anyway');
+    assert.equal(w.removed.length, consumed, 'the share was consumed though nothing was stored');
+    assert.match(ui.errors.join(' '), says, 'the person was not told');
+  }
 });
 
 test('the companion: an update into a plain entry that nobody protects meanwhile is still written, re-checked and all', async () => {

@@ -320,6 +320,64 @@ test('taking the protection off with the key counts a kept version from before t
 
 // ---- two windows ----
 
+/** The same right after `w` has kept what the entry was: a save, whose first step that is, goes on with its values. */
+function onceKept(w: Window, other: () => Promise<unknown>): void {
+  const record = w.storage.recordRevision.bind(w.storage);
+  w.storage.recordRevision = async (...given) => {
+    await record(...given);
+    await other();
+  };
+}
+
+/** Everything the entry is now, but for its kept versions. */
+async function standing(on: Disk): Promise<string> {
+  const { notes, password } = await heldIn(on.now());
+  const { updatedAt: _when, ...node } = must(windowOver(disk(on.now())).storage.getNode(ACCOUNT, ENTRY));
+  return JSON.stringify({ notes, password, node });
+}
+
+test('an Edit that clears values deletes none and leaves the entry as it is when the vault locks, or another window changes the protection, before it writes', async () => {
+  const there: Record<string, (w: Window, on: Disk) => Promise<unknown>> = {
+    'a lock': (w) => Promise.resolve(w.session.forgetAllPins()),
+    'the authenticator removed': (_w, on) => removeAll(windowOver(on)),
+    'the protection removed': async (_w, on) => {
+      const other = windowOver(on);
+      await other.pin.unprotectEntity(other.storage, ACCOUNT, ENTRY, PIN);
+      await other.storage.updateDetailsFields(ACCOUNT, ENTRY, { pinProtected: undefined });
+    },
+  };
+  const edit = async (w: Window, whileSaving: () => void): Promise<void> => {
+    await openByTouch(w, LAPTOP);
+    w.form.answer = ({ initial }) => {
+      whileSaving();
+      return { details: { ...must(initial), name: 'renamed' }, clearPassword: true, newNotes: undefined, dependsOnColors: [] } as never;
+    };
+    await w.edit.editNode(ACCOUNT, must(w.storage.getNode(ACCOUNT, ENTRY)), w.storage, () => undefined);
+  };
+  const undisturbed = disk(await enrolledEntry());
+  await edit(windowOver(undisturbed), () => undefined);
+  const saved = JSON.parse(await standing(undisturbed)) as { notes?: string; password?: string; node: { name: string } };
+  assert.deepEqual([saved.notes, saved.password, saved.node.name], [undefined, undefined, 'renamed'], 'the save itself does not work');
+
+  for (const [name, happens] of Object.entries(there)) {
+    for (const [moment, at] of [['before its first write', meanwhile], ['once the old version is kept', onceKept]] as const) {
+      const on = disk(await enrolledEntry());
+      const w = windowOver(on);
+      let expected = '';
+      const kept = (await heldIn(on.now())).kept.length;
+
+      await edit(w, () => at(w, async () => {
+        await happens(w, on);
+        expected = await standing(on);
+      }));
+
+      assert.equal(await standing(on), expected, `${name}, ${moment}: the save changed the entry`);
+      assert.match(w.said(), /Saving .*prod-db.* stopped part-way: .*(locked again|was changed)/, `${name}, ${moment}: nothing was said`);
+      assert.equal((await heldIn(on.now())).kept.length, kept + (at === onceKept ? 1 : 0), `${name}, ${moment}: a refused save kept a version`);
+    }
+  }
+});
+
 /** Run `other` right before `w` takes the write lease for the first time: after it prepared, before it writes. */
 function meanwhile(w: Window, other: () => Promise<void>): void {
   const run = w.storage.writes.run.bind(w.storage.writes);
@@ -383,6 +441,19 @@ test('a lock while the authenticator is asked opens nothing and remembers nothin
   const locked = await w.admission.admit(w.storage, ACCOUNT, ENTRY, touch(w, LAPTOP, ENTRY, () => w.session.forgetAllPins()));
   assert.equal(locked.kind, 'refused');
   assert.equal(w.session.grantedOpener(ACCOUNT, ENTRY), undefined);
+
+  // The PIN has opened the entry, and its key is being made from it: about a second.
+  const getPassword = w.storage.getPassword.bind(w.storage);
+  w.storage.getPassword = (...given) => {
+    (typeof w.session.grantedOpener(ACCOUNT, ENTRY) === 'string' ? w.session.forgetAllPins : (): void => undefined)();
+    return getPassword(...given);
+  };
+  assert.match(JSON.stringify(await openByPin(w)), /"refused".*vaults were locked/, 'the door said it is open after a lock');
+  const reported: string[] = [];
+  const words = { waited: 'this form', nothing: 'Nothing was saved.', again: 'Again.', purpose: 'save it' };
+  assert.equal(await w.sealing.pinAtWrite(w.storage, { ...AT, ask: () => Promise.resolve(PIN) }, words, (reason) => reported.push(reason)), undefined);
+  assert.match(reported.join(), /vaults were locked/, 'a save was dropped after a lock and nothing was said');
+  w.storage.getPassword = getPassword;
 
   await openByTouch(w, LAPTOP);
   const key = w.session.grantedOpener(ACCOUNT, ENTRY);
