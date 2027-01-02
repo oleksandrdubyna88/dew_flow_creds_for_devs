@@ -183,14 +183,14 @@ With no sync location, the entries are on this computer only, and a broken disk 
 
 ### How to set it up
 
-- Right-click the account -> **Set Sync Location…**, and choose **Folder…** or **Vault server URL…**. A server address starts with `https://` and is checked before it is saved. For a git repository see *Sync through a git repository*.
+- Right-click the account -> **Set Sync Location…**, and choose **Folder…** or **Vault server URL…**. The address of a server is checked before it is saved. Use one that starts with `https://`; `http://` works too, for a server on your own network. For a git repository see *Sync through a git repository*.
 - Right-click the account -> **Set Sync PIN**. This PIN encrypts the vault. Use at least 8 characters, or at least 12 if you use only digits. One repeated character and well-known passwords are refused.
 - Run **Sync Now (NAS)** once, to write the vault to the new place.
 - On each other computer, add the same account, set the same location and type the same PIN.
 
 For automatic sync, turn on `credSshManager.autoSync` in the VS Code Settings. It is off by default. When it is on, a sync runs at start, a few seconds after each change, and every 5 minutes (`credSshManager.autoSyncIntervalMinutes`).
 
-The connection to a vault server is also protected against later quantum computers, if the server and your VS Code can both do that.
+The connection to a vault server is also protected against later quantum computers, if your VS Code knows the method and the server chooses it.
 
 ### How to use it
 

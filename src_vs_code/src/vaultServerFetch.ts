@@ -14,8 +14,8 @@ import * as zlib from 'node:zlib';
  * `http.proxy` VS Code puts its own agent in the place of ours, and the groups would go with it. And never
  * `tls.DEFAULT_ECDH_CURVE`, which is the whole extension host's, other extensions' too.</p>
  *
- * <p><b>No second, weaker try.</b> The server chooses from one offer, so a server without the group answers with X25519 as
- * before. A connection that BREAKS is reported and not repeated without the group: whoever can break it could
+ * <p><b>No second, weaker try.</b> The server chooses from one offer: one without the group, or that prefers another, answers with
+ * X25519 as before. A connection that BREAKS is reported and not repeated without the group: whoever can break it could
  * otherwise choose the weaker kind for everybody.</p>
  *
  * <p>An editor whose runtime does not know the group goes the same way, with the groups that its runtime offers by itself.</p>
@@ -52,7 +52,7 @@ function accepted(groups: string): boolean {
 /** A request to the vault server at `url`. Answers and fails as `fetch` does, except that it is not sent on to another address. */
 export async function vaultServerFetch(url: string, init: VaultRequest = {}): Promise<Response> {
   const at = new URL(url);
-  return notRedirected(staysWithFetch(at) ? await fetch(url, { ...init, redirect: 'manual' }) : asResponse(await answered(url, init)), at);
+  return notRedirected(staysWithFetch(at) ? await fetch(url, { ...init, redirect: 'manual' }) : await answered(url, init), at);
 }
 
 /** An `http` address, and one with a name or a password in it: `fetch` refuses that one, `https` would send them. */
@@ -82,7 +82,7 @@ function redirectText(from: URL, location: string): string {
   const to = new URL(URL.canParse(location, from.href) ? location : '', from);
   // Only the origin: the address of a sign-in page can carry tokens.
   return wantsHttps(from, to)
-    ? 'it answers over https only. Start its address with https://'
+    ? `it answers over https only. Use the address ${to.origin}`
     : `it redirects to ${to.origin}, and a vault server does not redirect. Check its address, or the proxy in front of it`;
 }
 
@@ -90,21 +90,19 @@ function wantsHttps(from: URL, to: URL): boolean {
   return from.protocol === 'http:' && to.protocol === 'https:' && to.hostname === from.hostname;
 }
 
-function answered(url: string, init: VaultRequest): Promise<http.IncomingMessage> {
+function answered(url: string, init: VaultRequest): Promise<Response> {
   const body = init.body === undefined ? undefined : Buffer.from(init.body, 'utf8');
   return new Promise((resolve, reject) => {
     const request = https.request(url, {
       method: init.method ?? 'GET',
       headers: headersFor(init, body),
       signal: init.signal,
+      rejectUnauthorized: true, // said here, so that neither a proxy agent nor the environment decides it
       ...groupsOffered(),
     });
     // `https` says `AbortError` for every end of a signal; the callers tell a timeout by the signal's own reason.
     request.on('error', (error) => reject(init.signal?.aborted === true ? reasonOf(init.signal) : error));
-    request.on('response', (answer) => {
-      endedBy(answer, init.signal);
-      (answer.socket instanceof tls.TLSSocket ? resolve : refusedByProxy)(answer);
-    });
+    request.on('response', (answer) => (answer.socket instanceof tls.TLSSocket ? resolve(asResponse(answer, init.signal)) : refusedByProxy(answer)));
     // A proxy that refuses answers in plain text, and VS Code hands that on as the answer of the server. Taken for one,
     // a 404 would say that there is no vault, and a 403 could say that the account is switched off.
     const refusedByProxy = (answer: http.IncomingMessage): void => {
@@ -115,13 +113,14 @@ function answered(url: string, init: VaultRequest): Promise<http.IncomingMessage
   });
 }
 
-/** An answer that is still coming when the signal fires: its reader is told the reason too, not "connection reset". */
-function endedBy(answer: http.IncomingMessage, signal: AbortSignal | undefined): void {
+/** A body that is still being read when the signal fires, the unpacked one too: its reader is told the reason, not "connection reset". */
+function endedBy(body: Readable, signal: AbortSignal | undefined): Readable {
   if (signal !== undefined) {
-    const stop = (): void => void answer.destroy(reasonOf(signal));
+    const stop = (): void => void body.destroy(reasonOf(signal));
     signal.addEventListener('abort', stop, { once: true });
-    finished(answer, () => signal.removeEventListener('abort', stop));
+    finished(body, () => signal.removeEventListener('abort', stop));
   }
+  return body;
 }
 
 function reasonOf(signal: AbortSignal): Error {
@@ -140,7 +139,10 @@ function headersFor(init: VaultRequest, body: Buffer | undefined): Record<string
 
 const WITHOUT_BODY: readonly number[] = [204, 205, 304];
 
-function asResponse(answer: http.IncomingMessage): Response {
+/** How much of a body waits for its reader, in BYTES: the runtime of an older VS Code counts pieces, and a whole backup would fit. */
+const QUEUE = new ByteLengthQueuingStrategy({ highWaterMark: 64 * 1024 });
+
+function asResponse(answer: http.IncomingMessage, signal: AbortSignal | undefined): Response {
   const status = answer.statusCode ?? 0;
   const head = { status, statusText: answer.statusMessage, headers: receivedHeaders(answer) };
   if (WITHOUT_BODY.includes(status)) {
@@ -148,7 +150,8 @@ function asResponse(answer: http.IncomingMessage): Response {
     return new Response(null, head);
   }
   // Streamed, never collected: a server backup is larger than the memory it would need.
-  return new Response(Readable.toWeb(decoded(answer)) as NodeReadableStream<Uint8Array> as ReadableStream<Uint8Array>, head);
+  const body = Readable.toWeb(endedBy(decoded(answer), signal), { strategy: QUEUE });
+  return new Response(body as NodeReadableStream<Uint8Array> as ReadableStream<Uint8Array>, head);
 }
 
 function receivedHeaders(answer: http.IncomingMessage): Headers {
@@ -159,13 +162,14 @@ function receivedHeaders(answer: http.IncomingMessage): Headers {
   return headers;
 }
 
-const DECODERS: Readonly<Record<string, () => Duplex>> = {
-  gzip: () => zlib.createGunzip(),
-  br: () => zlib.createBrotliDecompress(),
-};
+const DECODERS = new Map<string, () => Duplex>([
+  ['gzip', () => zlib.createGunzip()],
+  ['br', () => zlib.createBrotliDecompress()],
+]);
 
 function decoded(answer: http.IncomingMessage): Readable {
-  const decoder = DECODERS[answer.headers['content-encoding'] ?? '']?.();
+  const { 'content-encoding': encoding = '' } = answer.headers;
+  const decoder = DECODERS.get(encoding.toLowerCase())?.();
   // `pipeline`, not `pipe`: an answer that breaks off fails its reader, and a reader that stops ends the connection.
   return decoder === undefined ? answer : pipeline(answer, decoder, () => undefined);
 }

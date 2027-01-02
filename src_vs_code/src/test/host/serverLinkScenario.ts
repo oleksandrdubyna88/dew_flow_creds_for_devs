@@ -76,9 +76,9 @@ export async function theServerLinkIsPostQuantum(): Promise<void> {
     await direct(await serve(trusted, HYBRID), await serve(trusted, 'X25519'));
     await behindAProxy(await serve(trusted, HYBRID), await serve(make('other', '/CN=vault', SERVER('DNS:vault.example.test'))), closing);
   } finally {
+    closing.reverse().forEach((close) => close());
     await editorSetting('proxy', undefined);
     await editorSetting('proxyStrictSSL', undefined);
-    closing.reverse().forEach((close) => close());
   }
 }
 
@@ -91,14 +91,14 @@ async function behindAProxy(hybridOnly: Loopback, untrusted: Loopback, closing: 
   let to = hybridOnly;
   let refusal: number | undefined;
   const proxy = await opened(proxyTo(() => to.port, () => refusal), closing);
-  await editorSetting('proxy', `http://127.0.0.1:${proxy}`);
   await editorSetting('proxyStrictSSL', false);
+  await editorSetting('proxy', `http://127.0.0.1:${proxy}`);
   // The name exists nowhere, so an answer can only have come through the proxy; until the editor has taken the setting there is none.
   const through = (port: number): Promise<Response> => vaultServerFetch(`https://vault.example.test:${port}/`, { signal: AbortSignal.timeout(5000) });
   const until = Date.now() + 15_000;
   let status = 0;
   while (status !== 200 && Date.now() < until) {
-    status = await through(8443).then((response) => response.status, () => 0);
+    status = await through(8443).then((response) => response.status, () => new Promise<number>((resolve) => setTimeout(resolve, 100, 0)));
   }
   assert.equal(status, 200, 'through a proxy, to a server with the post-quantum group only');
 

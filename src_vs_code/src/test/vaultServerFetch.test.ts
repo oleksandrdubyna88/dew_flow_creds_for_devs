@@ -24,6 +24,13 @@ function endless(packed: boolean, closed: () => void): http.RequestListener {
   };
 }
 
+/** A connection goes back to the pool a moment after its answer. */
+async function connectionIsFree(): Promise<void> {
+  for (const until = Date.now() + 2000; Object.keys(https.globalAgent.freeSockets).length === 0 && Date.now() < until; ) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 async function readOneAndCancel(signal: AbortSignal): Promise<void> {
   const { body } = await vaultServerFetch(`${base}/backup`, { signal });
   const reader = (body as ReadableStream<Uint8Array>).getReader();
@@ -90,7 +97,7 @@ test('an answer without a body is an answer, and the next request uses the same 
     };
     const response = await vaultServerFetch(`${base}/api/vault`);
     assert.deepEqual([response.status, response.body], [status, null]);
-    await new Promise((resolve) => setTimeout(resolve, 20)); // the connection goes back to the pool a moment after the answer
+    await connectionIsFree();
   }
   assert.equal(sockets.size, 1);
 });
@@ -115,7 +122,7 @@ test('a redirect is refused in words, and neither the token nor the vault goes o
       response.writeHead(307, { Location: location }).end();
     };
   };
-  const put = (): Promise<Response> => vaultServerFetch(`${base}/api/vault`, { method: 'PUT', body: 'vault' });
+  const put = (): Promise<Response> => vaultServerFetch(`${base}/api/vault`, { method: 'PUT', headers: { Authorization: 'Bearer t' }, body: 'vault' });
 
   sendTo('https://login.example.test/page?token=abc');
   await assert.rejects(put(), (error: Error) => /redirects to https:\/\/login\.example\.test, /.test(error.message) && !error.message.includes('abc'));
@@ -124,7 +131,7 @@ test('a redirect is refused in words, and neither the token nor the vault goes o
   assert.deepEqual(requests, ['/api/vault', '/api/vault']);
 
   const plain = http.createServer((_request, response) => response.writeHead(301, { Location: `${base}/api/vault` }).end());
-  await assert.rejects(vaultServerFetch(`${await listening(plain)}/api/vault`), /Start its address with https:\/\//);
+  await assert.rejects(vaultServerFetch(`${await listening(plain)}/api/vault`), new RegExp(`over https only. Use the address ${base}$`));
   plain.close();
   assert.equal(requests.length, 2, 'the request was sent on from http');
 });
@@ -149,6 +156,25 @@ test('a timeout has its own name before the answer and in the middle of it, and 
   await assert.rejects(vaultServerFetch(`${base}/silent`, { signal: AbortSignal.abort(new DOMException('over', 'TimeoutError')) }), timedOut);
   await assert.rejects((await vaultServerFetch(`${base}/stalls`, { signal: AbortSignal.timeout(300) })).text(), timedOut);
   await assert.rejects((await vaultServerFetch(`${base}/breaks`)).text());
+});
+
+test('a compressed body is read no faster than its reader takes it, and a timeout ends it after the server has sent all', { skip }, async () => {
+  const size = 64 * 1024 * 1024;
+  const packed = zlib.gzipSync(Buffer.alloc(size));
+  answer = (_request, response) => response.writeHead(200, { 'Content-Encoding': 'gzip' }).end(packed);
+
+  const deadline = new AbortController();
+  const reader = ((await vaultServerFetch(`${base}/backup`, { signal: deadline.signal })).body as ReadableStream<Uint8Array>).getReader();
+  let read = (await reader.read()).value?.byteLength ?? 0;
+  await new Promise((resolve) => setTimeout(resolve, 200)); // what would be unpacked ahead of the reader is unpacked by now
+  deadline.abort(new DOMException('over', 'TimeoutError'));
+  await assert.rejects(async () => {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      read += next.value.byteLength;
+    }
+  }, { name: 'TimeoutError' });
+
+  assert.ok(read < size / 8, `${read} bytes were waiting for a reader that took one piece`);
 });
 
 test('a download that is cancelled ends the connection, also a compressed one, and nothing stays on the signal', { skip }, async () => {

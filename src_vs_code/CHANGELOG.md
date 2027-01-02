@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security — the connection to a vault server withstands a later quantum computer (#644)
 
-- **What is recorded today stays closed.** The key of each connection is now agreed with X25519 and ML-KEM-768 together when your
-  server can do that too. With a server that cannot, it is agreed as before. VS Code itself has to know the method; 1.151 does.
+- **What is recorded today stays closed.** The key of each connection is now offered as X25519 and ML-KEM-768 together, and the
+  server chooses. One that does not know the method, or prefers another, connects as before. VS Code has to know it too; 1.151 does.
 - **A proxy no longer answers for the server.** When a company proxy refuses a connection, the message now says so.
 - **An address that sends requests on is refused, and the message says where it points.** An address with `http://` whose server
-  wants `https://` could be saved, and every sync then asked you to sign in again. Now you are told to start it with `https://`.
+  wants `https://` could be saved, and every sync then asked you to sign in again. Now you are told the right one.
 
 ## [1.38.1] — 2027-01-02 — Fixed — a restore from a file, and a query that cannot be read as it is; Removed — the first way of opening a Remote Bridge
 
