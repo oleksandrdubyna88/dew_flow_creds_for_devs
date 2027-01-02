@@ -8,7 +8,7 @@ import type { TreeElement, TreeNode } from './types';
  * <p>`TreeView.reveal` scrolls as little as it can, so a row from far away ends at an edge of the view, and nothing says how high
  * the view is. So the rows around it are revealed first, from the farthest pair to the nearest. A pair that does not fit into the
  * view pushes the row off the middle, the first pair that fits puts it right, and a nearer one then moves nothing. With these
- * distances the row ends near the middle of every view of 9 to 100 rows, unless it is near an end of the tree.</p>
+ * distances the row ends near the middle of a view of 9 to 100 rows, if there are folders or entries enough on both sides of it.</p>
  */
 const AROUND = [38, 25, 15, 9, 4];
 
