@@ -1,4 +1,4 @@
-import { Authenticator, EntryHeader, EntryKey, Opener, authenticatorsOf, entryKeyByPin, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
+import { Authenticator, EntryHeader, EntryKey, Opener, authenticatorsOf, entryKeyByPin, isOwnKey, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
 import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader, openerNow } from './entryHeader';
 import type { SecretSlot } from './entitySlots';
 import type { KeyWrap } from './keyWrap';
@@ -55,7 +55,7 @@ export async function releasedKey(storage: StorageManager, accountId: string, en
   if (header === undefined || item === undefined) {
     return undefined;
   }
-  const key = openEntryKeyWrap(item, header.wrap, accountId, prfSecret);
+  const key = openEntryKeyWrap(item, header.wrap, { accountId, entityId }, prfSecret);
   return key === undefined ? undefined : new EntryKey(key, header, decisions);
 }
 
@@ -189,9 +189,9 @@ export interface Released extends Authenticator {
 }
 
 /**
- * Add one authenticator. An entry whose values all carry one header with authenticators keeps its key and gets one
+ * Add one authenticator. An entry whose values all carry one header with its own authenticators keeps its key and gets one
  * more; the same credential replaces its own item. Any other entry gets a NEW key: a key found in only a part of the
- * entry could be the one of an authenticator that was removed.
+ * entry could be the one of an authenticator that was removed, and a key with another entry's authenticator is that entry's.
  */
 export async function addAuthenticator(storage: StorageManager, typed: TypedPin, released: Released, now: number = Date.now()): Promise<HeaderChange> {
   const { accountId, entityId } = typed.at;
@@ -277,14 +277,31 @@ async function storeEach(storage: StorageManager, at: EntryAt, values: Prepared[
 }
 
 async function withOneMore(opened: readonly Opened[], typed: TypedPin, released: Released, now: number): Promise<Prepared> {
-  const live = headerAmong(opened);
-  return live.kind === 'one' && live.header.keyWraps !== undefined ? underSameKey(opened, live.header, typed, released, now) : underNewKey(opened, typed, released, now);
+  const own = await ownKey(oneHeader(headerAmong(opened)), typed);
+  return own === undefined ? underNewKey(opened, typed, released, now) : underSameKey(opened, own, typed, released, now);
+}
+
+interface OwnKey {
+  readonly raw: Buffer;
+  readonly header: EntryHeader;
+}
+
+/** The key under the typed PIN, when every authenticator beside it was added to this very entry — nothing, and no copy left, otherwise. */
+async function ownKey(header: EntryHeader | undefined, typed: TypedPin): Promise<OwnKey | undefined> {
+  if (header?.keyWraps === undefined) {
+    return undefined;
+  }
+  const raw = await entryKeyByPin(header, typed.at.accountId, typed.pin);
+  if (isOwnKey(raw, header, typed.at)) {
+    return { raw, header };
+  }
+  raw.fill(0);
+  return undefined;
 }
 
 /** The entry's key stays: the sealed values change nothing but their list of authenticators. A value found in the clear is sealed. */
-async function underSameKey(opened: readonly Opened[], header: EntryHeader, typed: TypedPin, released: Released, now: number): Promise<Prepared> {
-  const raw = await entryKeyByPin(header, typed.at.accountId, typed.pin);
-  const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, header.wrap, typed.at.accountId, released, released.prfSecret, now)));
+async function underSameKey(opened: readonly Opened[], { raw, header }: OwnKey, typed: TypedPin, released: Released, now: number): Promise<Prepared> {
+  const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, header.wrap, typed.at, released, released.prfSecret, now)));
   const values = await sealedUnder(opened, new EntryKey(raw, next, 0), (one) => (one.read.kind === 'locked' ? withKeyWraps(one.raw, next.keyWraps) : undefined));
   return { values, dropped: [] };
 }
@@ -292,7 +309,7 @@ async function underSameKey(opened: readonly Opened[], header: EntryHeader, type
 /** A new key for every value, held by the PIN — and by this one authenticator, when one is added. */
 async function underNewKey(opened: readonly Opened[], typed: TypedPin, released: Released | undefined, now: number): Promise<Prepared> {
   const { key, header } = await newEntryKey(typed.at.accountId, typed.pin, now);
-  const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, header.wrap, typed.at.accountId, released, released.prfSecret, now))));
+  const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, header.wrap, typed.at, released, released.prfSecret, now))));
   return { values: await sealedUnder(opened, new EntryKey(key, next, 0), () => undefined), dropped: namesOf(opened, released?.credentialId) };
 }
 

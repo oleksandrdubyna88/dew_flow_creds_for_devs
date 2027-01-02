@@ -421,6 +421,28 @@ test('an authenticator opens only beside the PIN wrap it was added to: one of an
   }
 });
 
+test('an authenticator belongs to one entry: the whole values of another entry with the same PIN and authenticator open here by the PIN alone, and adding one gives the entry a key of its own', async () => {
+  const saved = await enrolledEntry();
+  const w = windowOver(disk(saved));
+  const own = await heldIn(saved);
+  const wrap = wrapOf(own.password);
+  await w.storage.addNode(ACCOUNT, { id: 'e2', name: 'other-db', type: 'entity', parentId: null, details: { ...credential('e2'), pinProtected: true } });
+  for (const slot of ['Notes', 'Password'] as const) {
+    await w.storage[`set${slot}`](ACCOUNT, 'e2', await w.storage[`get${slot}`](ACCOUNT, ENTRY));
+  }
+  assert.equal((await w.admission.admit(w.storage, ACCOUNT, 'e2', touch(w, LAPTOP, 'e2'))).kind, 'refused', 'a touch for one entry opened the values of another');
+
+  const at = { accountId: ACCOUNT, entityId: 'e2', entryName: 'other-db' };
+  const checked = await w.openers.checkTypedPin(w.storage, at, PIN, w.session.pinEpoch());
+  const done = await w.openers.addAuthenticator(w.storage, checked.kind === 'checked' ? checked.typed : assert.fail(checked.reason), STICK);
+  assert.deepEqual(done, { kind: 'done', dropped: ['label of laptop'] }, 'the authenticator of the other entry is named, to be added again');
+  const now = must(carried(await w.storage.getPassword(ACCOUNT, 'e2')));
+  assert.deepEqual([idsOf(now), wrapOf(now) === wrap, await withPin(now)], [['stick'], false, 'hunter2']);
+  w.session.forgetPin(ACCOUNT, 'e2');
+  assert.equal((await w.admission.admit(w.storage, ACCOUNT, 'e2', touch(w, STICK, 'e2'))).kind, 'in');
+  assert.equal((await openByTouch(w, LAPTOP)).kind, 'in', 'the entry it was added to still opens');
+});
+
 // ---- sync ----
 
 test('two computers change the entry at once, whichever syncs first: the notes and the password of both are live or a kept version afterwards, and open with the PIN', async () => {
