@@ -160,13 +160,16 @@ function storedAuthenticators(header: EntryHeader): readonly unknown[] {
   return (header.keyWraps ?? []).filter((item) => (item as { readonly kind?: unknown } | null)?.kind === KIND);
 }
 
-/** The authenticators of a header by what a person calls them, a damaged one too. */
+/** What stands in a header beside the PIN, by the name a person gave it — a damaged item and one of a later version too. */
 export function namesIn(header: EntryHeader): readonly { readonly id: string; readonly name: string }[] {
-  return storedAuthenticators(header).map((item) => {
-    const { id, label } = item as { readonly id?: unknown; readonly label?: unknown };
-    const known = typeof id === 'string' ? id : '';
-    return { id: known, name: typeof label === 'string' ? label : known || 'a damaged one' };
+  return (header.keyWraps ?? []).map((item) => {
+    const { id, label } = (item ?? {}) as { readonly id?: unknown; readonly label?: unknown };
+    return { id: textOr(id, ''), name: textOr(label, textOr(id, 'one this version cannot read')) };
   });
+}
+
+function textOr(value: unknown, otherwise: string): string {
+  return typeof value === 'string' && value !== '' ? value : otherwise;
 }
 
 /** The header with this authenticator — in place of its own older item, beside every other one, unknown ones too. */

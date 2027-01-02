@@ -212,10 +212,11 @@ export async function unprotectEntity(
 ): Promise<UnprotectResult> {
   for (let turn = 0; turn < TURNS; turn += 1) {
     const before = await entryAsRead(storage, accountId, entityId);
+    await keyStillGood(storage, accountId, entityId, by); // here, so an old key is called that and not a wrong PIN
     const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
     refuseDamaged(live.damaged, options.keepDamaged === true);
     const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
-      await keyStillGood(storage, accountId, entityId, by);
+      await keyStillGood(storage, accountId, entityId, by); // and again: the opening took a while
       for (const [slot, value] of live.opened) {
         await slot.store(storage, accountId, entityId, value);
       }

@@ -239,10 +239,12 @@ test('a window that missed a removal, or the end of the protection, writes nothi
   };
   const uses = {
     save: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setNotes(ACCOUNT, ENTRY, 'late'),
+    clear: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setSecondRaw(ACCOUNT, ENTRY, undefined),
+    attach: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setAttachment(ACCOUNT, ENTRY, 'AAAA'),
     restore: (a: Window, key: Opener) => a.restore.restoreVersion(a.storage, ACCOUNT, ENTRY, asVersion({ notes: 'late' }), key),
     unprotect: (a: Window, key: Opener) => a.pin.unprotectEntity(a.storage, ACCOUNT, ENTRY, key),
   };
-  for (const [there, use] of [[removeAll, 'save'], [emptied, 'save'], [unprotected, 'save'], [rekeyedAndEmptied, 'save'], [removeAll, 'restore'], [emptied, 'unprotect']] as const) {
+  for (const [there, use] of [[removeAll, 'save'], [emptied, 'save'], [unprotected, 'save'], [rekeyedAndEmptied, 'save'], [removeAll, 'clear'], [removeAll, 'attach'], [removeAll, 'restore'], [removeAll, 'unprotect'], [emptied, 'unprotect']] as const) {
     const on = disk(await enrolledEntry());
     const a = windowOver(on);
     await openByTouch(a, LAPTOP);
@@ -285,7 +287,7 @@ test('what the person opened the entry with meanwhile is not forgotten when the 
   const on = disk(await enrolledEntry());
   const looks: Record<string, (w: Window, old: Opener) => Promise<unknown>> = {
     'before a door': (w) => w.header.dropStaleKey(w.storage, ACCOUNT, ENTRY),
-    'before a write': (w, old) => assert.rejects(w.header.stillOpenedBy(w.storage, ACCOUNT, ENTRY, old), /was changed — in another window or by a sync/),
+    'before a write': (w, old) => assert.rejects(w.header.stillOpenedBy(w.storage, ACCOUNT, ENTRY, old), /locked again/),
   };
   for (const [name, look] of Object.entries(looks)) {
     const there = disk(on.now());
@@ -422,6 +424,22 @@ test('a lock after a save, a restore or a removal was prepared with the key stop
     assert.equal(on.copies.length, 0, `${name}: something was stored after the lock`);
   }
 
+  // A restore reads the entry three times before its first write: whose key it is, what to change, what to record.
+  for (const lockAt of [1, 2, 3]) {
+    const { on, w, key } = await opened();
+    const getPassword = w.storage.getPassword.bind(w.storage);
+    let reads = 0;
+    w.storage.getPassword = async (...given) => {
+      reads += 1;
+      const value = await getPassword(...given);
+      (reads === lockAt ? w.session.forgetAllPins : (): void => undefined)();
+      return value;
+    };
+    on.copies.length = 0;
+    await assert.rejects(uses.restore(w, key), /locked again/, `a lock during reading ${lockAt}`);
+    assert.equal(on.copies.length, 0, `a restore was written although the lock came during reading ${lockAt}`);
+  }
+
   const { on, w, key } = await opened();
   await add(windowOver(on), STICK);
   const setNotes = w.storage.setNotes.bind(w.storage);
@@ -490,7 +508,7 @@ test('an authenticator belongs to one entry: the whole values of another entry w
 });
 
 test('an authenticator whose stored item was changed or is damaged is not kept in silence: the next one gets a new key, and it is named to be added again', async () => {
-  const changes: Record<string, object> = { 'another label': { label: 'renamed' }, 'another ciphertext': { data: 'AAAA' }, 'no tag': { tag: undefined } };
+  const changes: Record<string, object> = { 'another label': { label: 'renamed' }, 'another ciphertext': { data: 'AAAA' }, 'no tag': { tag: undefined }, 'a kind of a later version': { kind: 'later', label: 'from later' } };
   for (const [name, change] of Object.entries(changes)) {
     const w = windowOver(disk(await enrolledEntry()));
     const before = wrapOf(carried(await w.storage.getPassword(ACCOUNT, ENTRY)));

@@ -327,7 +327,7 @@ async function sealedUnder(opened: readonly Opened[], key: EntryKey, asIs: (one:
   });
 }
 
-/** The authenticators any live value still carried, by label, without the one being added. */
+/** What any live value still carried beside the PIN, by label, without the one being added. Each held the old key, so none can be kept under a new one. */
 function namesOf(opened: readonly Opened[], added: string | undefined): readonly string[] {
   const items = headersOf(opened).flatMap(namesIn).filter(({ id }) => id !== added);
   return [...new Map(items.map(({ id, name }) => [id, name] as const)).values()];
