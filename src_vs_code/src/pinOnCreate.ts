@@ -5,7 +5,8 @@ import { isProtected, protectEntity, siblingsOpened } from './entityPin';
 import { protectHistory } from './historyPin';
 import { protectionDecision } from './syncPinRule';
 import { pinValidator } from './pinInput';
-import { newPin, refusedWhileCooling } from './pinPrompt';
+import { ADDING_TO_FOLDER, FolderPinCheck, fitsAll, fitsSome, folderPinTitle, protectingEntry, typeOneThatFits } from './folderPinWords';
+import { agreedToFolderPin, newPin, refusedWhileCooling } from './pinPrompt';
 import { grantPin, pinEpoch } from './pinSession';
 import { entriesUnder } from './pinFolderPlan';
 import type { FolderQuestion } from './arrivalPin';
@@ -36,8 +37,8 @@ import type { FolderQuestion } from './arrivalPin';
 export type CreatePin =
   | { readonly kind: 'none' }
   | { readonly kind: 'pin'; readonly pin: string }
-  // `typed`: a PIN WAS typed and then not taken — on Add the count it opened was declined, on an agent's
-  // create it opened none of the folder's protected entries. Add treats it as any other cancel; an
+  // `typed`: a PIN WAS typed and then not taken — on Add the question about it was declined, on an agent's
+  // create it fitted none of the folder's protected entries. Add treats it as any other cancel; an
   // agent's create asks again (`pinForAgentEntry`).
   | { readonly kind: 'cancelled'; readonly typed?: true };
 
@@ -48,15 +49,17 @@ export type SettledPin = Exclude<CreatePin, { readonly kind: 'cancelled' }>;
  * How a PIN for a new entry is asked.
  *
  * <p>`token`, when given, is handed to every box raised, so a caller with a deadline can close them.
- * `confirm` — true unless said otherwise — asks the person to AGREE to the count a typed PIN opens, in a
- * modal. An agent's create says `false` (D-B, and the code review of 2026-09-30): VS Code cannot close a
- * modal from code, so one raised inside a step with a deadline stays on screen after the step has
- * answered the agent, and its answer is ignored. Without it the count is said in a message that asks
- * nothing, a PIN that opens at least one protected entry is taken, and one that opens none is a miss.</p>
+ * `confirm` — true unless said otherwise — asks the person, in a modal, about a PIN that does not fit every
+ * protected entry of the folder. An agent's create says `false` (D-B, and the code review of 2026-09-30): VS
+ * Code cannot close a modal from code, so one raised inside a step with a deadline stays on screen after the step has
+ * answered the agent, and its answer is ignored. Without it that is said in a message that asks
+ * nothing, a PIN that fits at least one protected entry is taken, and one that fits none is a miss. `what` is
+ * how the question names what gets the PIN — `the new entry` unless said otherwise.</p>
  */
 export interface PinAsk {
   readonly token?: vscode.CancellationToken;
   readonly confirm?: boolean;
+  readonly what?: string;
 }
 
 /** How many PINs an agent's create asks for before it gives up (agent-create plan, D-B). */
@@ -65,7 +68,7 @@ export const AGENT_PIN_TRIES = 3;
 /**
  * The PIN for an entry an AGENT is creating in this folder — asked after the person allowed the
  * creation, by the road Add asks it (`pinForNewEntry`) but with no modal on it (`PinAsk.confirm`), and
- * asked again while a typed PIN opens none of the folder's protected entries, up to `AGENT_PIN_TRIES`.
+ * asked again while a typed PIN fits none of the folder's protected entries, up to `AGENT_PIN_TRIES`.
  * A dismissed box ends it at once: the person chose. The caller bounds the whole wait by its consent
  * step's timeout, and `token` — cancelled when that runs out — closes whichever box is still open then.
  */
@@ -95,9 +98,10 @@ export async function asksForPinOnCreate(storage: StorageManager, accountId: str
 /**
  * Ask for the PIN a new entry in this folder must have, if this folder has any protected entries.
  *
- * <p>The typed value is CHECKED against those entries and the count is said, because a folder may
- * legitimately hold entries under two PINs and "it opened at least one" is not something a person
- * can act on. `ask` says whether the count is agreed to or only said, and carries the caller's token.</p>
+ * <p>The typed value is CHECKED against those entries and opens none of them: no grant is stored, so each
+ * still asks for its PIN (#641). One that fits them all is taken without a word. One that does not is a
+ * question, because a folder may legitimately hold entries under two PINs and the typing may be wrong.
+ * `ask` says whether that is agreed to or only said, and carries the caller's token.</p>
  */
 export function pinForNewEntry(
   storage: StorageManager,
@@ -109,11 +113,10 @@ export function pinForNewEntry(
   // case. There the PIN is typed TWICE, which is the only check available and the same one every
   // other new PIN in this product gets.
   const alone = (): Promise<CreatePin> => (folderPrefersPin(storage, accountId, parentId) ? firstPinHere(ask.token) : Promise.resolve(NONE));
-  return pinCheckedAgainstFolder(storage, accountId, parentId, NEW_ENTRY, alone, ask);
+  return pinCheckedAgainstFolder(storage, accountId, parentId, ADDING_TO_FOLDER, alone, { what: 'the new entry', ...ask });
 }
 
 const NONE: CreatePin = { kind: 'none' };
-const NEW_ENTRY = 'The new entry';
 
 /**
  * The question Add asks, as the port an arrival's decision takes (`arrivalPin.FolderQuestion`): bound
@@ -121,7 +124,7 @@ const NEW_ENTRY = 'The new entry';
  */
 export function folderQuestion(storage: StorageManager): FolderQuestion {
   return {
-    ask: (accountId, folderId) => pinForNewEntry(storage, accountId, folderId),
+    ask: (accountId, folderId) => pinForNewEntry(storage, accountId, folderId, { what: 'what arrives here' }),
     prefers: (accountId, folderId) => folderPrefersPin(storage, accountId, folderId),
     first: (_accountId, folderName) => firstPinIn(folderName),
   };
@@ -129,8 +132,8 @@ export function folderQuestion(storage: StorageManager): FolderQuestion {
 
 /**
  * The PIN an entry with nothing sealed yet goes under, in a folder that may hold protected entries:
- * typed once and CHECKED against them when there are any — the count said and agreed to — or `alone()`
- * when there are none. `entry` is how the agreement names the entry being sealed.
+ * typed and CHECKED against them when there are any — and typed again when it fits none and the person goes
+ * on with it — or `alone()` when there are none. `prompt` is the box's text, and `ask.what` is how a question names what gets the PIN.
  *
  * <p>One road for the two entries that have no PIN of their own to check a typed one against: a new
  * entry created here, and an entry protected while it was EMPTY receiving its first value
@@ -140,15 +143,15 @@ async function pinCheckedAgainstFolder(
   storage: StorageManager,
   accountId: string,
   parentId: string | null,
-  entry: string,
+  prompt: string,
   alone: () => Promise<CreatePin>,
-  ask: PinAsk = {},
+  ask: PinAsk & { readonly what: string },
 ): Promise<CreatePin> {
   const siblings = await protectedSiblings(storage, accountId, parentId);
   if (siblings.length === 0) {
     return alone();
   }
-  return refusedWhileCooling(accountId, siblings) ? { kind: 'cancelled' } : askAndCheck(siblings, storage, accountId, entry, ask);
+  return refusedWhileCooling(accountId, siblings) ? { kind: 'cancelled' } : askAndCheck(siblings, storage, accountId, { folder: folderAt(parentId, storage, accountId)?.name, prompt }, ask);
 }
 
 /**
@@ -157,7 +160,8 @@ async function pinCheckedAgainstFolder(
  * stored nowhere and nothing can check it. When a value is first saved into the entry, the person
  * chooses the PIN it is sealed under — checked against the protected entries of its folder when it
  * has any, typed twice when it has none — and the PIN is granted to this window like any PIN that
- * opened the entry. `undefined` is a decline, a mismatch, a sibling check not agreed to, or a PIN typed after
+ * opened the entry. `undefined` is a decline, a mismatch, a PIN that does not fit the folder's
+ * entries and was not agreed to, or a PIN typed after
  * the vaults locked or the account was removed while the box was open (#446).
  */
 export async function firstPinFor(
@@ -166,7 +170,7 @@ export async function firstPinFor(
   entry: { readonly id: string; readonly name: string; readonly parentId?: string | null },
 ): Promise<string | undefined> {
   const since = pinEpoch(); // before the box: a lock or a sign-out while it is open leaves no grant behind (#446)
-  const settled = await pinCheckedAgainstFolder(storage, accountId, entry.parentId ?? null, `"${entry.name}"`, () => typedTwice(entry.name));
+  const settled = await pinCheckedAgainstFolder(storage, accountId, entry.parentId ?? null, protectingEntry(entry.name), () => typedTwice(entry.name), { what: `"${entry.name}"` });
   if (settled.kind !== 'pin') {
     return undefined;
   }
@@ -239,12 +243,12 @@ async function askAndCheck(
   siblings: readonly TreeNode[],
   storage: StorageManager,
   accountId: string,
-  entry: string,
-  ask: PinAsk,
+  { folder, prompt }: { readonly folder: string | undefined; readonly prompt: string },
+  ask: PinAsk & { readonly what: string },
 ): Promise<CreatePin> {
   const typed = await vscode.window.showInputBox({
-    title: 'This folder’s entries are protected',
-    prompt: PROMPT,
+    title: folderPinTitle(folder),
+    prompt,
     password: true,
     ignoreFocusOut: true,
     // The entry scope (issue #55): this PIN is checked against SIBLINGS, never against the vault's floor.
@@ -253,13 +257,30 @@ async function askAndCheck(
   if (typed === undefined || typed.length === 0) {
     return { kind: 'cancelled' };
   }
-  const opened = await siblingsOpened(storage, accountId, siblings.map((node) => node.id), typed);
-  return (await countTaken(opened, siblings.length, entry, ask)) ? { kind: 'pin', pin: typed } : { kind: 'cancelled', typed: true };
+  const fits = await siblingsOpened(storage, accountId, siblings.map((node) => node.id), typed);
+  return (await taken({ folder, fits, of: siblings.length, what: ask.what }, typed, ask)) ? { kind: 'pin', pin: typed } : { kind: 'cancelled', typed: true };
 }
 
-/** Whether the count a typed PIN opens is taken: agreed to in a modal (Add), or only said (`PinAsk.confirm`). */
-function countTaken(opened: number, of: number, entry: string, ask: PinAsk): Promise<boolean> {
-  return ask.confirm === false ? Promise.resolve(saidCount(opened, of)) : agreedCount(opened, of, entry);
+/** Whether a typed PIN is taken: at once when it fits every protected entry, else agreed to (Add) or only said (`PinAsk.confirm`). */
+function taken(check: FolderPinCheck, typed: string, ask: PinAsk): Promise<boolean> {
+  if (fitsAll(check)) {
+    return Promise.resolve(true);
+  }
+  return ask.confirm === false ? Promise.resolve(saidOnly(check)) : agreedToFolderPin(check, typed, ask.token);
+}
+
+/**
+ * What a PIN fits, said in a message that asks nothing, and never awaited: a non-modal message resolves only
+ * when it is closed. One that fits at least one entry is taken; one that fits none is a miss, which the
+ * agent's create asks again (`PinAsk.confirm`).
+ */
+function saidOnly(check: FolderPinCheck): boolean {
+  if (check.fits === 0) {
+    void vscode.window.showWarningMessage(typeOneThatFits(check));
+    return false;
+  }
+  void vscode.window.showInformationMessage(fitsSome(check));
+  return true;
 }
 
 /**
@@ -287,35 +308,6 @@ async function protectedSiblings(
   }
   return found;
 }
-
-/** How many of them it opens — said, then agreed to in a modal, before an entry is created under it (Add). */
-async function agreedCount(opened: number, of: number, entry: string): Promise<boolean> {
-  const answer = await vscode.window.showWarningMessage(
-    opened === 0
-      ? `${OPENS_NONE(of)} ${entry} will be the first under it, and the folder will hold entries under two different PINs.`
-      : OPENS(opened, of),
-    { modal: true },
-    'Use this PIN',
-  );
-  return answer === 'Use this PIN';
-}
-
-/**
- * How many of them it opens — said in a message that asks nothing, and never awaited: a non-modal
- * message resolves only when it is closed. A PIN that opens at least one is taken; one that opens none
- * is a miss, which the agent's create asks again (`PinAsk.confirm`).
- */
-function saidCount(opened: number, of: number): boolean {
-  if (opened === 0) {
-    void vscode.window.showWarningMessage(`${OPENS_NONE(of)} Type the PIN they use.`);
-    return false;
-  }
-  void vscode.window.showInformationMessage(`${OPENS(opened, of)} The new entry will be sealed under it.`);
-  return true;
-}
-
-const OPENS = (opened: number, of: number): string => `This PIN opens ${opened} of the ${of} protected entries in this folder.`;
-const OPENS_NONE = (of: number): string => `This PIN opens none of the ${of} protected entries in this folder.`;
 
 /**
  * Wrap the entry that was just created, and mark it — the same order the commands use.
@@ -352,11 +344,6 @@ export async function applyCreatePin(
   // And it is a protection decision like Protect's — the mark and `pinEpoch` + 1 in one write (§5.9).
   await storage.updateNodeFields(accountId, node.id, protectionDecision(true));
 }
-
-const PROMPT =
-  'Entries in this folder are protected with a PIN, so this one will be too. Type the PIN the others '
-  + 'use — it is stored nowhere, so it has to be typed, and it will be checked against them before '
-  + 'anything is written.';
 
 const FIRST_VALUE =
   'This entry was protected with a PIN while it held nothing, so nothing has checked that PIN yet — the '

@@ -24,7 +24,7 @@ export const FIRST_PIN = '2468';
 const SENDER: StoredAccount = { accountId: 'acc-bob', email: 'bob@corp.com', provider: 'google' };
 const KEY_ID = 'my-share-key-id';
 /** The title of the box that asks a folder's PIN against its protected entries (`pinOnCreate.askAndCheck`). */
-export const FOLDER_BOX = /entries are protected/;
+export const FOLDER_BOX = /PIN of the folder "/;
 
 type Inbox = { acceptOne(share: OwnedShare): Promise<void>; acceptMany(items: OwnedShare[]): Promise<void> };
 

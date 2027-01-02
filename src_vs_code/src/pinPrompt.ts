@@ -8,6 +8,7 @@ import { healKeptVersions } from './historyHeal';
 import { settleRelease } from './rotationWaiting';
 import type { Release } from './rotationQuarantine';
 import { StorageManager } from './storageManager';
+import { CONFIRM_PROMPT, FolderPinCheck, confirmTitle, folderPinQuestion } from './folderPinWords';
 
 /**
  * The one place an entry's PIN is asked for, in `vscode`'s words.
@@ -80,16 +81,34 @@ function typedNothing(value: string | undefined): boolean {
   return value === undefined || value.length === 0;
 }
 
-/** The second box. A mismatch answers `undefined`, so a caller can never half-succeed. */
+/** The second box of a new PIN. A mismatch answers `undefined`, so a caller can never half-succeed. */
 async function confirmed(subject: string, first: string, token?: vscode.CancellationToken): Promise<string | undefined> {
+  return (await typedAgain(first, `A PIN for "${subject}"`, 'Type it once more. There is no way to recover it.', token)) ? first : undefined;
+}
+
+/** The second box: whether the same PIN was typed again. Nothing is tried on any entry, so a mismatch is no wrong PIN. */
+async function typedAgain(first: string, title: string, prompt: string, token?: vscode.CancellationToken): Promise<boolean> {
   const again = await vscode.window.showInputBox({
-    title: `A PIN for "${subject}"`,
-    prompt: 'Type it once more. There is no way to recover it.',
+    title,
+    prompt,
     password: true,
     ignoreFocusOut: true,
     validateInput: (value) => (value === first ? undefined : 'The two do not match.'),
   }, token);
-  return again === first ? first : undefined;
+  return again === first;
+}
+
+/**
+ * Whether the person goes on with a folder's PIN after it was checked against the protected entries there.
+ * One that fits none of them is checked by nothing, so it is typed a second time like every other new PIN
+ * (#641, the owner's choice): a typing mistake would close a new entry, or a whole import, for good.
+ */
+export async function agreedToFolderPin(check: FolderPinCheck, typed: string, token?: vscode.CancellationToken): Promise<boolean> {
+  const answer = await vscode.window.showWarningMessage(folderPinQuestion(check), { modal: true }, 'Use this PIN');
+  if (answer !== 'Use this PIN') {
+    return false;
+  }
+  return check.fits > 0 || typedAgain(typed, confirmTitle(check.folder), CONFIRM_PROMPT, token);
 }
 
 /**

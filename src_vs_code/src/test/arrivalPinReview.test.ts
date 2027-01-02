@@ -108,7 +108,7 @@ test('Update it that moves an unprotected root entry into a folder that asks is 
   const id = await plainRootEntry(w);
 
   w.inputs.push(TRANSIT, PIN);
-  w.s.modalAnswers.push('Update it', 'Use this PIN');
+  w.s.modalAnswers.push('Update it');
   await w.inbox.acceptOne(owned(folderShare('new-db', ['Production'], {}, SAME_ENTRY)));
 
   assert.deepEqual(newValuesInTheClear(w), [], 'the update moved the entry into a folder that asks and wrote what arrived in the clear');
@@ -170,7 +170,7 @@ test('Update it that moves an unprotected entry into a folder that asks writes t
   const id = await plainRootEntry(w);
 
   w.inputs.push(TRANSIT, PIN);
-  w.s.modalAnswers.push('Update it', 'Use this PIN');
+  w.s.modalAnswers.push('Update it');
   await w.inbox.acceptOne(owned(folderShare('new-db', ['Production'], {}, SAME_ENTRY)));
 
   assert.equal(w.storage.getNode(ACCOUNT, id)?.details?.pinProtected, true, `precondition: the update moved and protected the entry: ${infos(w)}`);

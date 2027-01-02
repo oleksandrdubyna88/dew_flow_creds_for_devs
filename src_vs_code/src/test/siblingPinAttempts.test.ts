@@ -69,46 +69,61 @@ function vaultWith(nodes: readonly TreeNode[], passwords: Record<string, string>
 
 interface Window {
   readonly boxes: number;
+  /** Protect runs started. The run itself does nothing here: only whether it began is under test. */
+  readonly runs: number;
   readonly warnings: string[];
   readonly stub: Record<string, unknown>;
 }
 
 /**
  * Boxes answered from a queue; the "Protect the rest" run question agreed to; the "Use this PIN"
- * question DECLINED — the charge is decided at the check, before that question, and declining keeps
- * the test off the write path.
+ * question DECLINED unless `agrees` — the charge is decided at the check, before that question, and declining
+ * keeps the test off the write path.
  */
-function windowAnswering(inputs: (string | undefined)[]): Window {
-  const said = { boxes: 0, warnings: [] as string[] };
+function windowAnswering(inputs: (string | undefined)[], agrees = false): Window {
+  const said = { boxes: 0, runs: 0, warnings: [] as string[] };
   return {
     get boxes() {
       return said.boxes;
     },
+    get runs() {
+      return said.runs;
+    },
     warnings: said.warnings,
     stub: {
       window: {
+        withProgress: (): Promise<void> => {
+          said.runs += 1;
+          return Promise.resolve();
+        },
         showInputBox: (): Promise<string | undefined> => {
           said.boxes += 1;
           return Promise.resolve(inputs.shift());
         },
         showWarningMessage: (message: string, ...rest: unknown[]): Promise<string | undefined> => {
           said.warnings.push(message);
-          return Promise.resolve(rest.includes('Protect the rest') ? 'Protect the rest' : undefined);
+          return Promise.resolve(rest.includes('Protect the rest') ? 'Protect the rest' : agrees && rest.includes('Use this PIN') ? 'Use this PIN' : undefined);
         },
         showInformationMessage: (): Promise<undefined> => Promise.resolve(undefined),
         showErrorMessage: (): Promise<undefined> => Promise.resolve(undefined),
       },
       InputBoxValidationSeverity: { Info: 1, Warning: 2, Error: 3 },
+      ProgressLocation: { Notification: 15 },
     },
   };
 }
 
 /** Each named sibling one miss short of the wait: the next charge, and only a charge, cools it. */
 function chargedToTheEdge(...ids: string[]): void {
+  missed(FREE_TRIES - 1, ...ids);
+}
+
+/** Each named sibling with exactly this many misses. */
+function missed(times: number, ...ids: string[]): void {
   const attempts = attemptsOfLoaded();
   attempts.forgetAllAttempts();
   for (const id of ids) {
-    for (let i = 0; i < FREE_TRIES - 1; i += 1) {
+    for (let i = 0; i < times; i += 1) {
       attempts.noteWrong(ACCOUNT, id, Date.now());
     }
   }
@@ -119,10 +134,10 @@ function cooled(id: string): void {
   attemptsOfLoaded().noteWrong(ACCOUNT, id, Date.now());
 }
 
-/** A folder holding `s1` under PIN P, `s2` under PIN Q, and one plain entry still to protect. */
-async function twoPinFolder(): Promise<{ nodes: TreeNode[]; storage: never }> {
+/** A folder holding `s1` under PIN P, `s2` under PIN Q unless said otherwise, and one plain entry still to protect. */
+async function twoPinFolder(second = PIN_Q): Promise<{ nodes: TreeNode[]; storage: never }> {
   const nodes = [folder('f1'), entry('s1', 'f1'), entry('s2', 'f1'), entry('open', 'f1')];
-  const storage = vaultWith(nodes, { s1: await locked('pw-1', PIN_P), s2: await locked('pw-2', PIN_Q), open: 'plain' });
+  const storage = vaultWith(nodes, { s1: await locked('pw-1', PIN_P), s2: await locked('pw-2', second), open: 'plain' });
   return { nodes, storage };
 }
 
@@ -167,6 +182,32 @@ test('Protect Folder: a PIN that opens NONE of the protected siblings is one wro
   await mod.protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
 
   assert.deepEqual([cooling('s1'), cooling('s2')], [true, true]);
+});
+
+test('Protect Folder: a PIN that fits none is typed again, which is no second guess; a different one then protects nothing', async () => {
+  const { nodes, storage } = await twoPinFolder();
+  const w = windowAnswering([WRONG, PIN_P], true);
+  const mod = onFolder(w);
+  missed(FREE_TRIES - 2, 's1', 's2');
+
+  await mod.protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
+
+  assert.equal(w.boxes, 2, 'the PIN that fits nothing was not asked for a second time');
+  assert.equal(w.runs, 0, 'the run began under a PIN typed two ways');
+  assert.match(w.warnings.join('\n'), /This PIN fits none of the 2 protected entries in "f1"\./);
+  assert.deepEqual([cooling('s1'), cooling('s2')], [false, false], 'the second typing was counted as one more wrong PIN');
+});
+
+test('Protect Folder: a PIN that fits every protected entry is still a question, because the run changes the others — and it is typed once', async () => {
+  for (const agrees of [false, true]) {
+    const { nodes, storage } = await twoPinFolder(PIN_P);
+    const w = windowAnswering([PIN_P], agrees);
+
+    await onFolder(w).protectFolder(nodes[0], { storage, accountId: ACCOUNT, refresh: () => undefined });
+
+    assert.equal(w.warnings.at(-1), 'This PIN fits every protected entry in "f1". It will be the PIN of the entry that you protect now.');
+    assert.deepEqual([w.boxes, w.runs], [1, agrees ? 1 : 0], `agreed: ${agrees}`);
+  }
 });
 
 test('Protect Folder: while any protected sibling is cooling, the run refuses BEFORE the box and protects nothing', async () => {

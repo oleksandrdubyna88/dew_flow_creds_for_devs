@@ -4,7 +4,7 @@ import { isExternalBundle } from '../externalBundle';
 import type { EntityMetadata, TreeNode } from '../types';
 import { ACCOUNT, PIN } from './pinWorld';
 import {
-  Arrivals, FIRST_PIN, FOLDER_BOX, NOTE, SECRET, TRANSIT,
+  FIRST_PIN, FOLDER_BOX, NOTE, SECRET, TRANSIT,
   arrivals, boxes, folderShare, infos, neverInTheClear, opened, owned, sealedUnder,
 } from './arrivalWorld';
 import { cleanupScope } from '../../scripts/lib/leftovers.cjs';
@@ -31,7 +31,6 @@ after(() => scope.close());
 
 test('an accepted folder share into a folder whose entries are protected is sealed under the folder’s PIN before its first write', async () => {
   const w = await arrivals({ protectedIn: ['Production'] }, [TRANSIT, PIN]);
-  w.s.modalAnswers.push('Use this PIN');
 
   await w.inbox.acceptOne(owned(folderShare('prod-db', ['Production'])));
 
@@ -61,19 +60,13 @@ test('declining the folder’s PIN writes nothing — no value, no node — and 
 // B4 — a batch asks once per folder, and never inside the lease.
 // ---------------------------------------------------------------------------------------------
 
-/** The modals that asked to agree to the count a typed PIN opens — Add's *Use this PIN*. */
-function agreements(w: Arrivals): number {
-  return w.events.filter((e) => e.startsWith('modal:This PIN opens')).length;
-}
-
-test('acceptMany over three shares into one protected folder asks its PIN once — one box, one Use this PIN — and seals all three', async () => {
+test('acceptMany over three shares into one protected folder asks its PIN once — one box and no question, for it fits — and seals all three', async () => {
   const w = await arrivals({ protectedIn: ['Production'] }, [TRANSIT, PIN]);
-  w.s.modalAnswers.push('Use this PIN');
 
   await w.inbox.acceptMany(['alpha', 'beta', 'gamma'].map((name) => owned(folderShare(name, ['Production']))));
 
   assert.equal(boxes(w, FOLDER_BOX), 1, `the folder was asked once per share: ${w.events.join(' | ')}`);
-  assert.equal(agreements(w), 1, 'one agreement for the whole batch');
+  assert.deepEqual(w.s.modals, [], 'the PIN fits what is there: nothing is left to ask');
   neverInTheClear(w);
   const entries = w.entries();
   assert.equal(entries.length, 3, infos(w));

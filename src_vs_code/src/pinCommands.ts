@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { StorageManager } from './storageManager';
 import { TreeNode } from './types';
-import { entryPinGate, newPin, refusedWhileCooling } from './pinPrompt';
+import { agreedToFolderPin, entryPinGate, newPin, refusedWhileCooling } from './pinPrompt';
+import { protectedNow } from './folderPinWords';
 import { forgetPin } from './pinSession';
 import { DamagedSlots, UnprotectResult, isProtected, lockedSlotCount, opensEverySealed, protectEntity, siblingsOpened, unprotectEntity } from './entityPin';
 import { lockedHistoryValues, protectHistory } from './historyPin';
@@ -347,8 +348,8 @@ async function agreedToRun(folderName: string, plan: FolderPinPlan): Promise<boo
  *
  * <p>What it is never is fetched. There is no stored folder PIN — that is the whole feature — so
  * "use the folder's PIN" can only mean "the PIN another entry here already uses", and the only
- * honest way to know whether the typed value is that one is to try it. The COUNT is then shown,
- * because a folder may legitimately hold entries under two PINs and "it opened at least one" is not
+ * honest way to know whether the typed value is that one is to try it. What it FITS is then shown,
+ * because a folder may legitimately hold entries under two PINs and "it fitted at least one" is not
  * something a person can act on. *(Four reviewers, one finding.)*</p>
  */
 async function folderPin(
@@ -370,38 +371,32 @@ async function folderPin(
     // The entry scope (issue #55): this PIN is checked against SIBLINGS, never against the vault's floor.
     validateInput: pinValidator('entering', 'entry'),
   });
-  return checkedPin(typed, plan, deps);
+  return checkedPin(typed, folderName, plan, deps);
 }
 
-/** Dismissed or empty: no PIN. Otherwise tried on the siblings, and the count agreed to. */
+/** Dismissed or empty: no PIN. Otherwise tried on the siblings, and what it fits agreed to. */
 async function checkedPin(
   typed: string | undefined,
+  folderName: string,
   plan: FolderPinPlan,
   deps: PinCommandDeps,
 ): Promise<string | undefined> {
   if (typed === undefined || typed.length === 0) {
     return undefined;
   }
-  return (await confirmedAgainstSiblings(typed, plan, deps)) ? typed : undefined;
+  return (await confirmedAgainstSiblings(typed, folderName, plan, deps)) ? typed : undefined;
 }
 
-/** How many of the protected siblings this PIN actually opens — said, not assumed. */
+/** How many of the protected siblings this PIN fits — asked about even when it fits all: the run changes many entries. */
 async function confirmedAgainstSiblings(
   typed: string,
+  folderName: string,
   plan: FolderPinPlan,
   deps: PinCommandDeps,
 ): Promise<boolean> {
-  const opened = await siblingsOpened(deps.storage, deps.accountId, plan.alreadyProtected.map((node) => node.id), typed);
-  const answer = await vscode.window.showWarningMessage(
-    opened === 0
-      ? `This PIN opens none of the ${plan.alreadyProtected.length} protected entries here. The `
-        + `${plan.toProtect.length} you are protecting now will be the first under it, and this folder `
-        + 'will hold entries under two different PINs.'
-      : `This PIN opens ${opened} of the ${plan.alreadyProtected.length} protected entries in this folder.`,
-    { modal: true },
-    'Use this PIN',
-  );
-  return answer === 'Use this PIN';
+  const of = plan.alreadyProtected.length;
+  const fits = await siblingsOpened(deps.storage, deps.accountId, plan.alreadyProtected.map((node) => node.id), typed);
+  return agreedToFolderPin({ folder: folderName, fits, of, what: protectedNow(plan.toProtect.length) }, typed);
 }
 
 /**
