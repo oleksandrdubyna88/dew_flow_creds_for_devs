@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — open a PIN-protected entry with a fingerprint or a security key (#290)
+
+*Add Fingerprint or Security Key…* on a protected entry puts Windows Hello or a FIDO2 security key beside the entry's PIN. The PIN
+stays and opens the entry as before. An entry with one that can work on this computer asks how to open it: this computer, the security
+key, or the PIN. One touch opens only the entry you asked for. Windows Hello is offered on Windows only and works on the computer where it was added; a security key works
+on every computer. Chrome or Edge is needed, because the touch is asked for in a browser tab.
+
+*Add Fingerprint or Security Key to Every Protected Entry…* on a folder adds it to all of them with one touch (two when the key is
+new), after you type the PINs used there. *Remove Fingerprints and Security Keys…* takes them off an entry again. Adding and removing ask for the PIN also
+when the entry is open. *Remove PIN Protection…* works with the PIN or with a touch; previous versions
+from before the key was added open only with the PIN.
+
+Update the extension on every computer first. An older version still asks for the PIN, and after it saves such an entry you have to
+add the fingerprint again. If another computer's change brings back a fingerprint that you removed, the sync says so.
+
 ### Fixed — *Update it* with a share whose sender had it protected (#290)
 
 When your copy of the entry had no PIN, *Update it* asked you to choose one and then stopped: the entry kept its old name and was

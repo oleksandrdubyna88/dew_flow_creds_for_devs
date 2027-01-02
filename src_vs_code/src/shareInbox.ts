@@ -231,7 +231,7 @@ export class ShareInbox {
     if (node.type !== 'entity') {
       return this.collectFolderPayloads(accountId, node, includeTotp);
     }
-    const gate = entryPinGate(accountId, node.id, node.name);
+    const gate = entryPinGate(this.deps.storage, accountId, node.id, node.name);
     const admission = await admit(this.deps.storage, accountId, node.id, gate);
     if (admission.kind !== 'in') {
       this.reportAdmission(admission, node.name);

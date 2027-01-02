@@ -5,6 +5,8 @@ import { protectionDecision } from './syncPinRule';
 import { OpenedHistory, firstSealedKept, openHistory, rewriteHistory } from './historyPin';
 import type { Revision } from './revisionHistory';
 import { SiblingTry, attemptAcross, attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
+import { interruptedReason } from './pinGate';
+import { pinEpoch } from './pinSession';
 import { sealValue } from './sealValue';
 import { StorageManager } from './storageManager';
 import { SecretEnvelope, SecretRead, plainSecret, readSecret } from './secretEnvelope';
@@ -208,15 +210,19 @@ export async function unprotectEntity(
   accountId: string,
   entityId: string,
   by: Opener,
-  options: { readonly keepDamaged?: boolean } = {},
+  /** `since`: `pinEpoch()` from before the question; a lock or a sign-out after it, and before the first write, leaves everything as it was (#446). */
+  options: { readonly keepDamaged?: boolean; readonly since?: number } = {},
 ): Promise<UnprotectResult> {
+  const stillOpen = (): void => refuseAfterLock(options.since, () => storage.getNode(accountId, entityId)?.name ?? entityId);
   for (let turn = 0; turn < TURNS; turn += 1) {
     const before = await entryAsRead(storage, accountId, entityId);
     await keyStillGood(storage, accountId, entityId, by); // here, so an old key is called that and not a wrong PIN
+    stillOpen(); // before the PIN is tried, so it is no wrong guess, and before damaged values are named
     const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
     refuseDamaged(live.damaged, options.keepDamaged === true);
     const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
       await keyStillGood(storage, accountId, entityId, by); // and again: the opening took a while
+      stillOpen(); // last: a lock does not reach a key that this window was not given to remember
       for (const [slot, value] of live.opened) {
         await slot.store(storage, accountId, entityId, value);
       }
@@ -247,6 +253,12 @@ async function openedEntry(before: EntryAsRead, accountId: string, entityId: str
 
 /** How often a run starts again because the entry changed under it. Each time takes another window's write to happen. */
 const TURNS = 5;
+
+function refuseAfterLock(since: number | undefined, name: () => string): void {
+  if (since !== undefined && since !== pinEpoch()) {
+    throw new Error(interruptedReason(name()));
+  }
+}
 
 function refuseDamaged(damaged: readonly string[], keepDamaged: boolean): void {
   if (damaged.length > 0 && !keepDamaged) {

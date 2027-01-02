@@ -1,7 +1,6 @@
-import { Authenticator, EntryHeader, EntryKey, Opener, authenticatorsOf, entryKeyByPin, isOwnKey, namesIn, newEntryKey, openEntryKeyWrap, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
+import { Authenticator, AuthenticatorItem, EntryHeader, EntryKey, MOST_AUTHENTICATORS, Opener, authenticatorsOf, entryKeyByPin, isOwnKey, namesIn, newEntryKey, openEntryKeyWrap, unusableIn, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
 import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader, openerNow } from './entryHeader';
 import type { SecretSlot } from './entitySlots';
-import type { KeyWrap } from './keyWrap';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
 import { WRONG_PIN, interruptedReason } from './pinGate';
 import { forgetPin, pinEpoch } from './pinSession';
@@ -33,21 +32,37 @@ export interface EntryAt {
 /** Said with the PIN box when some value still carries an authenticator and not all values carry the same. */
 export const PART_WITHOUT = 'Part of this entry was saved without the fingerprint or security key. Enter the PIN, then add or remove it again.';
 
+/** Said with the PIN box when the entry carries authenticators and this version can use none of them. */
+export const NONE_USABLE = 'This version cannot use the fingerprint or key saved with this entry. Enter the PIN, then add or remove it again.';
+
+/** Why an entry with authenticators asks for its PIN alone. */
+export type WhyOnlyPin = typeof PART_WITHOUT | typeof NONE_USABLE;
+
 /** What may open the entry beside its PIN. `why` is said only when a person would otherwise wonder where the fingerprint went. */
 export type Offer =
-  | { readonly kind: 'authenticators'; readonly authenticators: readonly KeyWrap[] }
-  | { readonly kind: 'pin'; readonly why?: string };
+  | { readonly kind: 'authenticators'; readonly authenticators: readonly AuthenticatorItem[] }
+  | { readonly kind: 'pin'; readonly why?: WhyOnlyPin };
 
 export async function offered(storage: StorageManager, accountId: string, entityId: string): Promise<Offer> {
   const live = headerAmong(await liveValues(storage, accountId, entityId));
   if (live.kind === 'mixed' && live.enrolled) {
     return { kind: 'pin', why: PART_WITHOUT };
   }
-  const authenticators = authenticatorsOf(oneHeader(live));
-  return authenticators.length > 0 ? { kind: 'authenticators', authenticators } : { kind: 'pin' };
+  const header = oneHeader(live);
+  const authenticators = authenticatorsOf(header);
+  return authenticators.length > 0 ? { kind: 'authenticators', authenticators } : onlyPin(header);
 }
 
-/** The entry's key out of what an authenticator released, for the door (`PinGate.choose`, which says a miss with `NOT_ITS_KEY`) — nothing when it is not the entry's any more. */
+function onlyPin(header: EntryHeader | undefined): Offer {
+  return unusableIn(header) > 0 ? { kind: 'pin', why: NONE_USABLE } : { kind: 'pin' };
+}
+
+/** Whether any live value carries an authenticator, also one this version cannot use or in an entry whose values do not agree: what *Remove* is offered for. */
+export async function carriesAuthenticator(storage: StorageManager, accountId: string, entityId: string): Promise<boolean> {
+  return headersOf(await liveValues(storage, accountId, entityId)).some((header) => (header.keyWraps ?? []).length > 0);
+}
+
+/** The entry's key out of what an authenticator released, for the door (`Ways.choose`, which says a miss with `NOT_ITS_KEY`) — nothing when it is not the entry's any more. */
 export async function releasedKey(storage: StorageManager, accountId: string, entityId: string, credentialId: string, prfSecret: Buffer): Promise<EntryKey | undefined> {
   const decisions = decisionsOf(storage, accountId, entityId); // before the values: an older count can only refuse, never allow
   const header = oneHeader(headerAmong(await liveValues(storage, accountId, entityId)));
@@ -235,21 +250,25 @@ const TURNS = 5;
 async function changed(
   storage: StorageManager,
   typed: TypedPin,
-  prepare: (opened: readonly Opened[]) => Promise<Prepared>,
+  prepare: (opened: readonly Opened[]) => Promise<Prepared | Refused>,
   write: (made: Prepared) => Promise<void>,
 ): Promise<HeaderChange> {
   for (let turn = 0; turn < TURNS; turn += 1) {
     const before = await entryAsRead(storage, typed.at.accountId, typed.at.entityId);
-    const opened = await fitAndOpened(storage, before, typed);
-    if ('kind' in opened) {
-      return opened;
+    const made = await preparedFrom(await fitAndOpened(storage, before, typed), prepare);
+    if ('kind' in made) {
+      return made;
     }
-    const outcome = await writtenOnce(storage, typed, before, await prepare(opened), write);
+    const outcome = await writtenOnce(storage, typed, before, made, write);
     if (outcome !== undefined) {
       return outcome;
     }
   }
   return { kind: 'refused', reason: `"${typed.at.entryName}" is being changed in another window. Nothing has been changed here — try again.` };
+}
+
+function preparedFrom(opened: readonly Opened[] | Refused, prepare: (opened: readonly Opened[]) => Promise<Prepared | Refused>): Promise<Prepared | Refused> {
+  return 'kind' in opened ? Promise.resolve(opened) : prepare(opened);
 }
 
 async function fitAndOpened(storage: StorageManager, before: EntryAsRead, typed: TypedPin): Promise<readonly Opened[] | Refused> {
@@ -278,9 +297,26 @@ async function storeEach(storage: StorageManager, at: EntryAt, values: Prepared[
   await storage.updateNodeFields(at.accountId, at.entityId, {}); // not a decision about the PIN
 }
 
-async function withOneMore(opened: readonly Opened[], typed: TypedPin, released: Released, now: number): Promise<Prepared> {
+async function withOneMore(opened: readonly Opened[], typed: TypedPin, released: Released, now: number): Promise<Prepared | Refused> {
   const own = await ownKey(oneHeader(headerAmong(opened)), typed);
-  return own === undefined ? underNewKey(opened, typed, released, now) : underSameKey(opened, own, typed, released, now);
+  if (own === undefined) {
+    return underNewKey(opened, typed, released, now);
+  }
+  if (isFull(own.header, released.credentialId)) {
+    own.raw.fill(0);
+    return { kind: 'refused', reason: fullReason(typed.at.entryName) };
+  }
+  return underSameKey(opened, own, typed, released, now);
+}
+
+/** One more would push one that counts today out of what is read (`authenticatorsOf`). The same credential takes its own place. */
+function isFull(header: EntryHeader, credentialId: string): boolean {
+  const others = authenticatorsOf(header).filter((one) => one.id !== credentialId);
+  return others.length > 0 && authenticatorsOf(withAuthenticator(header, { ...others[0], id: credentialId })).length <= others.length;
+}
+
+function fullReason(name: string): string {
+  return `"${name}" has as many fingerprints and security keys as an entry can have (${MOST_AUTHENTICATORS}). Remove them first, then add the ones you use.`;
 }
 
 interface OwnKey {

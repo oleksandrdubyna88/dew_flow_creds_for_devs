@@ -6,7 +6,7 @@ import type { StorageManager } from '../storageManager';
 import { carried, stored } from '../storedSecret';
 import type { EntityFormOptions, EntityFormValues } from '../entityFormShape';
 import { EntityMetadata } from '../types';
-import { ACCOUNT, clickVscode, seedEntry, sinks } from './pinWorld';
+import { ACCOUNT, Sinks, clickVscode, seedEntry, sinks } from './pinWorld';
 import { openedBy1352 } from './released1352';
 import { loadEachWithVscode } from './vscodeStub';
 
@@ -71,7 +71,7 @@ export function disk(from: Saved = { secrets: new Map(), state: new Map() }): Di
   };
 }
 
-const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate', 'entryHeader', 'entityEditCommands', 'envCollectionRef'] as const;
+const MODULES = ['storageManager', 'entryOpeners', 'pinAdmission', 'pinSession', 'pinAttempts', 'entityPin', 'restoreVersion', 'sealingAtWrite', 'entryWriter', 'historyPin', 'historyHeal', 'pinGate', 'entryHeader', 'pinPrompt', 'helloCredentials', 'authenticatorCommands', 'pinCommands', 'entityEditCommands', 'envCollectionRef'] as const;
 
 /** One VS Code window: its own module graph, so its own memory of what it opened, over a disk it may share. */
 export interface Window {
@@ -88,6 +88,10 @@ export interface Window {
   readonly heal: typeof import('../historyHeal');
   readonly gates: typeof import('../pinGate');
   readonly header: typeof import('../entryHeader');
+  readonly prompts: typeof import('../pinPrompt');
+  readonly hello: typeof import('../helloCredentials');
+  readonly authenticators: typeof import('../authenticatorCommands');
+  readonly commands: typeof import('../pinCommands');
   readonly edit: typeof import('../entityEditCommands');
   /** What the person does in the Edit form: it is given what the form shows, and answers what is saved. */
   readonly form: { answer: (shown: EntityFormOptions) => EntityFormValues | undefined };
@@ -97,15 +101,15 @@ export interface Window {
   readonly background: readonly { readonly work: Thenable<unknown> | undefined }[];
 }
 
-export function windowOver(on: Disk): Window {
-  const s = sinks();
+/** `s` and `person`: what the window says, and the parts of `vscode` a person answers — for the tests that click. */
+export function windowOver(on: Disk, s: Sinks = sinks(), person: Record<string, unknown> = clickVscode([], s)): Window {
   const form: Window['form'] = { answer: () => undefined };
   const mocks = { './entityFormPanel': { showEntityForm: (shown: EntityFormOptions) => Promise.resolve(form.answer(shown)) } };
-  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, edit, env] = loadEachWithVscode(MODULES.map((name) => `../${name}`), clickVscode([], s), mocks);
+  const [manager, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands, edit, env] = loadEachWithVscode(MODULES.map((name) => `../${name}`), person, mocks);
   (env as typeof import('../envCollectionRef')).setEnvCollection({ replace: () => undefined, delete: () => undefined } as never);
   const { StorageManager: Manager } = manager as typeof import('../storageManager');
   const storage = new Manager(on.memento as never, on.keychain as never);
-  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, edit, form, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
+  return { storage, openers, admission, session, attempts, pin, restore, sealing, writer, history, heal, gates, header, prompts, hello, authenticators, commands, edit, form, background: s.statusBar, said: () => JSON.stringify([s.infos, s.warnings, s.errors, s.statusBar.map(({ text }) => text)]) } as Window;
 }
 
 /** An authenticator: it releases one secret per input, as WebAuthn PRF does. */
@@ -138,12 +142,12 @@ export function protectedEntry(): Promise<Saved> {
   return made;
 }
 
-/** The same with one authenticator, `laptop`. */
+/** The same with one authenticator, `notebook`. */
 let enrolled: Promise<Saved> | undefined;
 export function enrolledEntry(): Promise<Saved> {
   enrolled ??= (async () => {
     const on = disk(await protectedEntry());
-    await add(windowOver(on), authenticator('laptop'));
+    await add(windowOver(on), authenticator('notebook'));
     return on.now();
   })();
   return enrolled;
@@ -165,18 +169,21 @@ export async function removeAll(w: Window): Promise<void> {
   assert.equal(done.kind, 'done');
 }
 
-/** The door, opened with an authenticator — what E2 will pass as `PinGate.choose`. A PIN box here fails the test. */
+/** The door, opened with an authenticator — as `entryWays` hands it over. A PIN box here fails the test. */
 export function touch(w: Window, key: Key, entityId = ENTRY, during: () => void = () => undefined): import('../pinGate').PinGate {
   return {
     accountId: ACCOUNT,
     entityId,
     entryName: 'prod-db',
     ask: () => assert.fail('the PIN was asked'),
-    choose: async () => {
-      const released = await w.openers.releasedKey(w.storage, ACCOUNT, entityId, key.credentialId, key.prfSecret);
-      during();
-      return released ?? w.gates.NOT_ITS_KEY;
-    },
+    ways: () =>
+      Promise.resolve({
+        choose: async () => {
+          const released = await w.openers.releasedKey(w.storage, ACCOUNT, entityId, key.credentialId, key.prfSecret);
+          during();
+          return released ?? w.gates.NOT_ITS_KEY;
+        },
+      }),
   };
 }
 

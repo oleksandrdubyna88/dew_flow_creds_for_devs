@@ -190,19 +190,40 @@ export async function attemptAcross(
   pin: string,
   now: number = Date.now(),
 ): Promise<number> {
-  const opened = await countOpened(tries, accountId, pin, now);
-  if (opened === 0) {
-    chargeEach(tries, accountId, now);
+  return (await attemptEach(tries, accountId, pin, now, { goOn: () => true, locked: () => false })).length;
+}
+
+/**
+ * {@link attemptAcross}, answering WHICH entries the PIN opened. A round the person stopped that opened nothing is a guess
+ * on the entries it had tried, or a cancel would make guesses free. One that a lock ended counts nothing: the rest of
+ * the entries were never tried, and nobody guesses on without opening the vault again.
+ */
+export async function attemptEach(tries: readonly SiblingTry[], accountId: string, pin: string, now: number, { goOn, locked }: Round): Promise<readonly string[]> {
+  const opened: string[] = [];
+  const tried: SiblingTry[] = [];
+  for (const one of tries) {
+    if (!goOn(tried.length)) {
+      break;
+    }
+    tried.push(one);
+    opened.push(...(await openedOne(one, accountId, pin, now)));
   }
+  chargeEach(isMiss(opened, locked) ? tried : [], accountId, now);
   return opened;
 }
 
-async function countOpened(tries: readonly SiblingTry[], accountId: string, pin: string, now: number): Promise<number> {
-  let opened = 0;
-  for (const one of tries) {
-    opened += (await openUncounted(one.envelope, accountId, one.entityId, pin, now)) === undefined ? 0 : 1;
-  }
-  return opened;
+function isMiss(opened: readonly string[], locked: () => boolean): boolean {
+  return opened.length === 0 && !locked();
+}
+
+/** What may end a round early: `goOn` is asked before each entry, `locked` says that the vault was locked or signed out meanwhile. */
+export interface Round {
+  readonly goOn: (at: number) => boolean;
+  readonly locked: () => boolean;
+}
+
+async function openedOne({ envelope, entityId }: SiblingTry, accountId: string, pin: string, now: number): Promise<readonly string[]> {
+  return (await openUncounted(envelope, accountId, entityId, pin, now)) === undefined ? [] : [entityId];
 }
 
 function chargeEach(tries: readonly SiblingTry[], accountId: string, now: number): void {

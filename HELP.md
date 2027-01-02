@@ -3161,7 +3161,9 @@ Nothing to set up. The PIN needs at least 4 characters. It is not the sync PIN, 
 
 **Each day:** open, copy, connect or edit as usual. The window asks for the PIN once and remembers it until you lock the vault or close the window. **Save** seals your changes again.
 
-**To take the PIN off:** right-click the entry -> **Remove PIN Protection…**, and type the PIN. To choose another PIN, then run **Protect with a PIN…** again.
+**With a fingerprint or a security key:** right-click the protected entry -> **Add Fingerprint or Security Key…**, type its PIN, choose the key and touch it in the browser tab that opens. The entry then asks how to open it, and the PIN goes on working. One touch opens only the entry you asked for. Windows Hello is offered on Windows only and works on that computer only. A security key works on every computer. Chrome or Edge is needed. For a folder there is **Add Fingerprint or Security Key to Every Protected Entry…**. **Remove Fingerprints and Security Keys…** takes them off again.
+
+**To take the PIN off:** right-click the entry -> **Remove PIN Protection…**, and type the PIN or touch a key that you added. To choose another PIN, then run **Protect with a PIN…** again.
 
 **Who cannot use the entry:**
 
@@ -3179,6 +3181,10 @@ Nothing to set up. The PIN needs at least 4 characters. It is not the sync PIN, 
 
 After five wrong PINs in a row you wait 30 seconds. Each further wrong PIN doubles the wait, up to 15 minutes. Nothing is deleted.
 
+**A fingerprint is a quicker way in, not a stronger lock.** Windows Hello also accepts a face or the Windows PIN, so whoever knows that PIN opens the entry. Keep the PIN of the entry: a new Windows installation or a lost key takes the touch away, and kept versions from before the key was added open only with the PIN. A backup from before **Remove Fingerprints and Security Keys…** still opens with the keys.
+
+An older version of the extension asks for the PIN as before. After it saves such an entry, add the fingerprint again.
+
 A file that you save from the entry, such as a key or a VPN configuration, is not protected by the PIN.
 
 If **Protect Every Entry with a PIN…** stops in the middle, run it again.
@@ -3195,6 +3201,9 @@ Use version 1.12 or newer on all computers. An older one can remove the protecti
 - **That PIN does not open "…".**
   - Why: The PIN is wrong, or the entry was protected under another PIN than the rest of its folder.
   - What to do: Try the PIN that was used when this entry was protected. A forgotten PIN cannot be recovered.
+- **This fingerprint or security key does not open this entry. Nothing has been changed — open it with its PIN.**
+  - Why: The key was not added to this entry, or its values were changed elsewhere since then.
+  - What to do: Open the entry with its PIN. Then run **Add Fingerprint or Security Key…** on it again.
 - **… holds a damaged protected value (…). Removing the PIN cannot open it**
   - Why: One sealed value of the entry cannot be read any more.
   - What to do: **Remove the PIN from the rest** opens the other values and leaves the damaged one as it is. To get it back, restore a snapshot: see *Get a vault back from a snapshot*.

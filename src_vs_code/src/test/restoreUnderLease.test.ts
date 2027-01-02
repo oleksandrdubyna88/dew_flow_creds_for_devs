@@ -49,7 +49,7 @@ async function restoredWhile(secrets: RevisionSecrets, another: (storage: Storag
   await storage.recordRevision(ACCOUNT, ENTRY, { at: AT, name: 'godaddy', details: credential(), secrets });
   const handlers = new Map<string, (target: unknown) => unknown>();
   const commands = loadWithVscode<typeof import('../pinCommands')>('../pinCommands', stub);
-  commands.registerPinCommands({ register: (id, handler) => void handlers.set(id, handler), storage, refresh: () => undefined });
+  commands.registerPinCommands({ register: (id, handler) => void handlers.set(id, handler), storage, refresh: () => undefined, state: { get: () => undefined, update: () => Promise.resolve() } as never });
   (require('../envCollectionRef') as typeof import('../envCollectionRef')).setEnvCollection({ replace: () => undefined, delete: () => undefined } as never);
   another(storage, async () => {
     await protectEntity(storage, ACCOUNT, ENTRY, PIN);

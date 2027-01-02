@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { RevisionOpen, openRevision } from './historyPin';
-import { admitEntry, entryPinGate } from './pinPrompt';
+import { admitEntry, askEntryPin } from './pinPrompt';
 import { Revision } from './revisionHistory';
 import type { StorageManager } from './storageManager';
 
@@ -44,7 +44,7 @@ export async function openKeptVersion(
   if (gate === undefined) {
     return undefined;
   }
-  const askVersion = (prompt: string): Thenable<string | undefined> => entryPinGate(accountId, liveId, live.name).ask(prompt, live.name);
+  const askVersion = (prompt: string): Thenable<string | undefined> => askEntryPin(prompt, live.name);
   return told(await openRevision(revision, gate, askVersion, purposes.version));
 }
 

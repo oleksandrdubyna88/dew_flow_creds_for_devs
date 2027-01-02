@@ -273,6 +273,7 @@ export const TROUBLES: readonly HelpTrouble[] = [
   { id: 'code-of-another-vault', article: 'recovery-code', message: 'That is not this vault’s recovery code.' },
   { id: 'entry-pin-wait', article: 'entity-pin', message: 'Too many wrong PINs for "…". Nothing has been changed — try again in … s.' },
   { id: 'entry-pin-wrong', article: 'entity-pin', message: 'That PIN does not open "…".' },
+  { id: 'touch-not-this-entry', article: 'entity-pin', message: 'This fingerprint or security key does not open this entry. Nothing has been changed — open it with its PIN.' },
   { id: 'entry-damaged', article: 'entity-pin', message: '… holds a damaged protected value (…). Removing the PIN cannot open it' },
   { id: 'woven-method-forgotten', article: 'woven-password' },
   { id: 'woven-halves-differ', article: 'woven-password', message: '… cannot be woven — … / Both must be the same length — … / Woven together they would hide nothing — … / … use different kinds of character. …' },

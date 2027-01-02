@@ -1,10 +1,11 @@
-import type { Opener } from './entryKey';
+import { Opener, sameWrap } from './entryKey';
+import type { KeyWrap } from './keyWrap';
 import { sealValue } from './sealValue';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
 import { PinGate, PinOpen, interruptedReason, openStored, silentPinGate } from './pinGate';
 import { pinEpoch } from './pinSession';
 import { Revision, RevisionSecrets, SMALL_FIELDS } from './revisionHistory';
-import { SecretEnvelope, SecretRead, isEmptySecret, plainSecret, readSecret } from './secretEnvelope';
+import { SecretEnvelope, SecretRead, isEmptySecret, lockOf, plainSecret, readSecret } from './secretEnvelope';
 import type { StorageManager } from './storageManager';
 import { StoredSecret, stored } from './storedSecret';
 
@@ -61,6 +62,12 @@ export function firstSealedKept(kept: readonly Revision[]): SecretRead | undefin
 /** How many kept values are sealed — *Remove PIN Protection…* is offered while this is above zero. */
 export function lockedHistoryValues(kept: readonly Revision[]): number {
   return storedValues(kept).filter((stored) => readSecret(stored).kind === 'locked').length;
+}
+
+/** How many kept values are sealed under another PIN wrap than this one, so the entry's key does not open them (#290). */
+export function keptUnderAnother(kept: readonly Revision[], wrap: KeyWrap): number {
+  const locks = storedValues(kept).flatMap((value) => lockOf(readSecret(value)) ?? []);
+  return locks.filter((lock) => !sameWrap(lock.wrap, wrap)).length;
 }
 
 /**
@@ -281,7 +288,7 @@ function versionRefusal(entryName: string): VersionValues {
 
 /** The sentence the plan gives the version's own box (§5.7, finding 3). */
 export function versionPrompt(purpose: string): string {
-  return `This kept version is sealed under the PIN the entry used to have. Enter it to ${purpose}.`;
+  return `This kept version opens only with the PIN it was saved under. Enter it to ${purpose}.`;
 }
 
 /** The version with every field in the form an unprotected revision holds it. */

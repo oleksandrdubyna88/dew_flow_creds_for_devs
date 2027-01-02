@@ -75,7 +75,7 @@ test('a version sealed under the PIN the entry used to have asks for THAT PIN wi
   await w.view();
 
   assert.equal(w.s.boxes, 1, 'the live entry asked nothing; the version asked once');
-  assert.deepEqual(w.s.boxPrompts, ['This kept version is sealed under the PIN the entry used to have. Enter it to see it.']);
+  assert.deepEqual(w.s.boxPrompts, ['This kept version opens only with the PIN it was saved under. Enter it to see it.']);
   assert.equal(w.shown.length, 1);
   assert.deepEqual(await w.shown[0].resolvePayment?.(), JSON.parse(CARD));
   assert.equal(session().grantedOpener(ACCOUNT, ENTRY), undefined, 'the version’s PIN is not the entry’s, so it is not remembered as one');

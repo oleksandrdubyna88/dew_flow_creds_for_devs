@@ -29,10 +29,30 @@ export interface Authenticator {
   readonly credentialId: string;
   readonly label?: string;
   readonly rpId: string;
+  /** Windows Hello: works on the one computer it was made on, so another one does not offer it. Absent: a security key. */
+  readonly attachment?: typeof PLATFORM;
+}
+
+export const PLATFORM = 'platform';
+
+/** An entry has at most this many authenticators that count. A stored header is not trusted to be short. */
+export const MOST_AUTHENTICATORS = 32;
+
+/** A WebAuthn credential id is at most 1023 bytes, 1364 characters in base64url. Nothing else is handed to the browser page. */
+const CREDENTIAL_ID = /^[A-Za-z0-9_-]{1,1364}$/;
+
+export function isCredentialId(value: unknown): value is string {
+  return typeof value === 'string' && CREDENTIAL_ID.test(value) && isWholeBase64url(value);
+}
+
+/** The text of some bytes, and not one that only looks like it: the page cannot decode every such text, and would stop there. */
+function isWholeBase64url(text: string): boolean {
+  return Buffer.from(text, 'base64url').toString('base64url') === text;
 }
 
 /** One authenticator's item in a header. */
 export interface AuthenticatorItem extends KeyWrap {
+  readonly attachment?: typeof PLATFORM;
   /** The mark of the entry it was made for ({@link itemMark}), which whoever holds the entry key can check without a touch. */
   readonly entry?: string;
 }
@@ -95,7 +115,7 @@ function itemMark(key: Buffer, pinWrap: KeyWrap, of: EntryOf, item: Unmarked): B
 /** Whether this is the entry's own key: the header has an authenticator, and each one is as it was when it was added to this very entry. */
 export function isOwnKey(key: Buffer, header: EntryHeader, of: EntryOf): boolean {
   const items = storedAuthenticators(header);
-  return items.length > 0 && items.every((item) => isKeyWrap(item) && isMark((item as AuthenticatorItem).entry, itemMark(key, header.wrap, of, item)));
+  return items.length > 0 && items.every((item) => isAuthenticatorItem(item) && isMark(item.entry, itemMark(key, header.wrap, of, item)));
 }
 
 function isMark(given: unknown, mark: Buffer): boolean {
@@ -121,6 +141,7 @@ export function wrapEntryKey(key: Buffer, pinWrap: KeyWrap, of: EntryOf, authent
     id: authenticator.credentialId,
     label: authenticator.label,
     rpId: authenticator.rpId,
+    ...(authenticator.attachment === undefined ? {} : { attachment: authenticator.attachment }),
     createdAt: now,
     salt: salt.toString('base64'),
     iv: iv.toString('base64'),
@@ -150,9 +171,22 @@ export function openEntryKeyWrap(item: KeyWrap, pinWrap: KeyWrap, of: EntryOf, p
   }
 }
 
-/** The authenticators of a header this version can use; an item of an unknown or damaged form is left out. */
-export function authenticatorsOf(header: EntryHeader | undefined): readonly KeyWrap[] {
-  return (header?.keyWraps ?? []).filter(isKeyWrap).filter((item) => item.kind === KIND);
+/**
+ * The authenticators of a header this version can use; an item of an unknown or damaged form is left out. Only the
+ * last {@link MOST_AUTHENTICATORS} items are looked at: whoever can write the stored values can make the list as long
+ * as they like, and a new item is always added at the end.
+ */
+export function authenticatorsOf(header: EntryHeader | undefined): readonly AuthenticatorItem[] {
+  return (header?.keyWraps ?? []).slice(-MOST_AUTHENTICATORS).filter(isAuthenticatorItem);
+}
+
+/** How many items the header carries that this version cannot use: of a later version, damaged, or more than are read. */
+export function unusableIn(header: EntryHeader | undefined): number {
+  return (header?.keyWraps ?? []).length - authenticatorsOf(header).length;
+}
+
+function isAuthenticatorItem(item: unknown): item is AuthenticatorItem {
+  return isKeyWrap(item) && item.kind === KIND && isCredentialId(item.id);
 }
 
 /** Every item that says it is an authenticator of this kind, a damaged one too. Items of another kind belong to a later version. */
@@ -160,9 +194,9 @@ function storedAuthenticators(header: EntryHeader): readonly unknown[] {
   return (header.keyWraps ?? []).filter((item) => (item as { readonly kind?: unknown } | null)?.kind === KIND);
 }
 
-/** What stands in a header beside the PIN, by the name a person gave it — a damaged item and one of a later version too. */
+/** What stands in a header beside the PIN, by the name a person gave it — a damaged item and one of a later version too, the last {@link MOST_AUTHENTICATORS} of them. */
 export function namesIn(header: EntryHeader): readonly { readonly id: string; readonly name: string }[] {
-  return (header.keyWraps ?? []).map((item) => {
+  return (header.keyWraps ?? []).slice(-MOST_AUTHENTICATORS).map((item) => {
     const { id, label } = (item ?? {}) as { readonly id?: unknown; readonly label?: unknown };
     return { id: textOr(id, ''), name: textOr(label, textOr(id, 'one this version cannot read')) };
   });
@@ -173,7 +207,7 @@ function textOr(value: unknown, otherwise: string): string {
 }
 
 /** The header with this authenticator — in place of its own older item, beside every other one, unknown ones too. */
-export function withAuthenticator(header: EntryHeader, item: KeyWrap): EntryHeader {
+export function withAuthenticator(header: EntryHeader, item: AuthenticatorItem): EntryHeader {
   const others = (header.keyWraps ?? []).filter((other) => !(isKeyWrap(other) && other.kind === KIND && other.id === item.id));
   return { wrap: header.wrap, keyWraps: [...others, item] };
 }

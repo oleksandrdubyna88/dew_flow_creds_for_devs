@@ -312,6 +312,7 @@ export const EN_TROUBLES: Readonly<Record<string, TroubleText>> = {
   'git-other-first': { cause: "Two computers synced at the same moment.", fix: "Run **Sync Now (NAS)** again." },
   'git-deploy-key': { cause: "The key entry has a PIN of its own, is empty, or is damaged. The first part of the message says which.", fix: "Right-click the key entry -> **Remove PIN Protection…**, or name another key entry in `credSshManager.gitDeployKeys`." },
   'entry-pin-wrong': { cause: "The PIN is wrong, or the entry was protected under another PIN than the rest of its folder.", fix: "Try the PIN that was used when this entry was protected. A forgotten PIN cannot be recovered." },
+  'touch-not-this-entry': { cause: "The key was not added to this entry, or its values were changed elsewhere since then.", fix: "Open the entry with its PIN. Then run **Add Fingerprint or Security Key…** on it again." },
   'entry-damaged': { cause: "One sealed value of the entry cannot be read any more.", fix: "**Remove the PIN from the rest** opens the other values and leaves the damaged one as it is. To get it back, restore a snapshot: see [[restore]]." },
   'share-left': { cause: "You closed a question, or you gave no PIN for a folder that asks for one. The share is still there.", fix: "Accept it again when you have decided." },
   'withdraw-server-only': { cause: "On a folder or a git repository a share is delivered at once.", fix: "Ask your colleague to decline it. If they may not know the secret, change it." },

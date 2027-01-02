@@ -3,8 +3,9 @@ import type * as http from 'node:http';
 
 /** How long a browser keeps the cookie of `CeremonyPage`: longer than any ceremony lasts. */
 const COOKIE_SECONDS = 10 * 60;
-/** How long the refusal of a second reader may take to be written before its connection is cut. */
-const REFUSAL_MS = 1000;
+/** How long the last words to a page may take to be written before its connection is cut. */
+const LAST_WORDS_MS = 1000;
+const TEXT = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' };
 
 export interface CeremonyPageOptions {
   /** `<rp id>:<port>`, as the browser is sent there: the only name the page answers to. */
@@ -37,8 +38,10 @@ export class CeremonyPage {
   private served = false;
   /** It ended, or its one answer is taken: a later answer is refused, so no page says "done" when nobody took it. */
   private over = false;
-  /** The refusal of a second reader: the one thing `close` waits for. */
-  private lastWords: http.ServerResponse | undefined;
+  /** The pages that want to hear why it ended: a request each, answered only then. */
+  private readonly listening = new Set<http.ServerResponse>();
+  /** Why it ended, on its way to a page: the one thing `close` waits for. */
+  private readonly lastWords: http.ServerResponse[] = [];
   private resolve: (body: string) => void = () => undefined;
   private reject: (reason: Error) => void = () => undefined;
 
@@ -55,27 +58,32 @@ export class CeremonyPage {
     this.routes = new Map([
       [`GET /${options.pathToken}`, (req, res) => this.servePage(req, res)],
       [`POST /${options.pathToken}/result?nonce=${options.nonce}`, (req, res) => this.takeAnswer(req, res)],
+      [`GET /${options.pathToken}/end?nonce=${options.nonce}`, (_req, res) => void this.listening.add(res.once('close', () => this.listening.delete(res)))],
     ]);
     server.on('request', (req, res) => this.handle(req, res));
   }
 
-  /** Over, now: whoever waits for the answer hears `reason` at once, whatever a browser still holds open. */
+  /** Over, now: whoever waits for the answer hears `reason` at once, whatever a browser still holds open. The page hears it too. */
   end(reason: Error): void {
+    if (!this.over) {
+      this.listening.forEach((res) => this.sayLast(res, 200, reason)); // once, and not after its answer was taken
+    }
     this.over = true;
     this.reject(reason);
     this.close();
   }
 
-  /** No new connection, and the open ones are cut — a second reader's only when its refusal is written, or cannot be. */
+  /** No new connection, and the open ones are cut — once the last words are written, or cannot be. */
   close(): void {
     const cut = (): void => this.server.closeAllConnections();
     this.server.close();
-    if (this.lastWords === undefined || this.lastWords.closed) {
-      cut();
-    } else {
-      this.lastWords.once('close', cut);
-      setTimeout(cut, REFUSAL_MS).unref();
-    }
+    void Promise.all(this.lastWords.map(written)).then(cut);
+    setTimeout(cut, LAST_WORDS_MS).unref();
+  }
+
+  private sayLast(res: http.ServerResponse, status: number, reason: Error): void {
+    this.lastWords.push(res);
+    res.writeHead(status, TEXT).end(reason.message);
   }
 
   private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -90,8 +98,7 @@ export class CeremonyPage {
   private servePage(req: http.IncomingMessage, res: http.ServerResponse): void {
     if (this.served && !this.isFirstReader(req)) {
       const reason = this.options.openedAgain();
-      this.lastWords = res.writeHead(410, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(reason.message);
+      this.sayLast(res, 410, reason);
       this.end(reason); // before anyone can answer
       return;
     }
@@ -127,4 +134,8 @@ export class CeremonyPage {
       res.writeHead(204).end();
     });
   }
+}
+
+function written(res: http.ServerResponse): Promise<void> {
+  return res.closed ? Promise.resolve() : new Promise((resolve) => res.once('close', resolve));
 }

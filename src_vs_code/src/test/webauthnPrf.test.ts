@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import { test } from 'node:test';
+import { Answered, fetchPage, listenForTheEnd, postResult, send } from './pageRequests';
 import { loadWithVscode } from './vscodeStub';
 import { CURRENT_RP_ID, LEGACY_RP_ID } from '../webauthnRp';
 
@@ -78,53 +79,6 @@ function world(browser: Browser, options: { cancel?: boolean } = {}): World {
     },
   });
   return w;
-}
-
-interface Asked {
-  method?: string;
-  /** Sent as it stands, unlike the path of a URL, which is tidied up first. */
-  path?: string;
-  headers?: Record<string, string>;
-  body?: string;
-}
-
-interface Answered {
-  status: number;
-  headers: http.IncomingHttpHeaders;
-  body: string;
-}
-
-/**
- * One request as a browser sends it: to loopback, under the name in the URL. A real browser resolves `.localhost`
- * by itself (RFC 6761, and measured in Edge); the OS resolver under Node may not, so the address is given here.
- */
-function send(url: string, asked: Asked = {}): Promise<Answered> {
-  const { host, port, pathname, search } = new URL(url);
-  return new Promise((resolve, reject) => {
-    const request = http.request(
-      { host: '127.0.0.1', port, agent: false, method: asked.method ?? 'GET', path: asked.path ?? pathname + search, headers: { Host: host, ...asked.headers } },
-      (response) => {
-        let body = '';
-        response.on('data', (chunk) => (body += String(chunk)));
-        response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body }));
-      },
-    );
-    request.on('error', reject);
-    request.end(asked.body);
-  });
-}
-
-function fetchPage(url: string): Promise<Answered> {
-  return send(url);
-}
-
-/** What the page's own script posts, from the page's own origin unless the test says otherwise. */
-function postResult(url: string, nonce: unknown, payload: unknown, headers: Record<string, string> = {}): Promise<Answered> {
-  return send(`${url}/result?nonce=${String(nonce)}`, {
-    method: 'POST',
-    headers: { Origin: new URL(url).origin, ...headers },
-    body: JSON.stringify(payload),
-  });
 }
 
 /**
@@ -327,6 +281,20 @@ test('a cancel ends the flow at once, also while a request is still being receiv
   });
 
   await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+});
+
+test('the page hears why the flow ended', async () => {
+  let heard: Promise<string> | undefined;
+  const w = world({
+    visit: async (url): Promise<void> => {
+      ({ heard } = await listenForTheEnd(url, pageData((await fetchPage(url)).body).nonce));
+      w.cancel();
+      w.cancel(); // ended twice at the same moment, as by a lock and a cancel: said once, and no error
+    },
+  });
+
+  await assert.rejects(w.mod.registerSecurityKey('me@corp.com', SALT), /cancelled/);
+  assert.match((await heard) ?? '', /cancelled/);
 });
 
 test('a cancel ends the flow also while VS Code still asks whether to open the link', { timeout: 10_000 }, async () => {

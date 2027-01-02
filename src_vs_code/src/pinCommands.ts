@@ -1,8 +1,14 @@
 import * as vscode from 'vscode';
 import { StorageManager } from './storageManager';
 import { TreeNode } from './types';
-import { entryPinGate, newPin, refusedWhileCooling } from './pinPrompt';
-import { forgetPin } from './pinSession';
+import type { Opener } from './entryKey';
+import { WRONG_KEY } from './pinGate';
+import { newPin, refusedWhileCooling } from './pinPrompt';
+import { lockedSince } from './pinProgress';
+import { forgetPin, pinEpoch } from './pinSession';
+import { askedForRemoval } from './removalWay';
+import { AUTHENTICATOR_COMMANDS } from './authenticatorCommands';
+import { useHelloCredentials } from './helloCredentials';
 import { DamagedSlots, PinRefused, UnprotectResult, isProtected, lockedSlotCount, opensEverySealed, protectEntity, siblingsOpened, unprotectEntity } from './entityPin';
 import { lockedHistoryValues, protectHistory } from './historyPin';
 import { pinValidator } from './pinInput';
@@ -29,7 +35,7 @@ import { releasedSentence } from './rotationWaiting';
  */
 
 /**
- * The three commands, wired.
+ * The commands, wired.
  *
  * <p>Beside the commands rather than in `activate()`, the shape `registerRunCommands` already
  * has: a composition root that spells out every handler is a file nobody can find anything in, and
@@ -39,7 +45,10 @@ export function registerPinCommands(deps: {
   readonly register: (command: string, handler: (...args: unknown[]) => unknown) => void;
   readonly storage: StorageManager;
   readonly refresh: () => void;
+  /** This computer's own memory: which Windows Hello credentials are its own (`helloCredentials`). */
+  readonly state: vscode.Memento;
 }): void {
+  useHelloCredentials(deps.state);
   const onNode =
     (run: (node: TreeNode, d: PinCommandDeps) => Promise<void>) =>
     (target: unknown): Promise<void> => {
@@ -52,6 +61,7 @@ export function registerPinCommands(deps: {
   deps.register('credSshManager.unprotectEntry', onNode(unprotectEntry));
   deps.register('credSshManager.protectFolder', onNode(protectFolder));
   deps.register('credSshManager.stopAskingForPin', onNode(stopAskingForPin));
+  Object.entries(AUTHENTICATOR_COMMANDS).forEach(([command, run]) => deps.register(command, onNode(run)));
   // A history row, not a node: Restore brings a kept version back through the entry's own door (D11).
   deps.register('credSshManager.restoreRevision', (target) => restoreRevision(target, deps));
 }
@@ -129,15 +139,21 @@ function isAre(count: number): string {
   return count === 1 ? 'is' : 'are';
 }
 
-/** Take the PIN off one entry, given it — while ANY of its values, live or kept, is sealed (§5.7). */
+/** Take the PIN off one entry, given it or a touch of an authenticator the entry has — while ANY of its values, live or kept, is sealed (§5.7). */
 export async function unprotectEntry(node: TreeNode, deps: PinCommandDeps): Promise<void> {
-  if (node.details === undefined || !(await anythingSealed(node, deps))) {
-    await nothingSealed(node, deps);
+  const since = pinEpoch(); // before the first look: a lock at any later moment ends the command (#446)
+  const sealed = node.details !== undefined && (await anythingSealed(node, deps));
+  if (lockedSince(since, node.name)) {
     return;
   }
-  const gate = entryPinGate(deps.accountId, node.id, node.name);
-  const pin = await gate.ask('Enter this entry’s PIN to remove its protection.', node.name);
-  await removeIfTyped(node, pin, deps);
+  await (sealed ? unprotectSealed(node, since, deps) : nothingSealed(node, deps));
+}
+
+async function unprotectSealed(node: TreeNode, since: number, deps: PinCommandDeps): Promise<void> {
+  const by = await askedForRemoval({ storage: deps.storage, accountId: deps.accountId, entityId: node.id, entryName: node.name });
+  if (by !== undefined) {
+    await removeOne(node, { by, since }, deps).finally(() => (typeof by === 'object' ? by.forget() : undefined));
+  }
 }
 
 /**
@@ -182,31 +198,33 @@ async function anythingSealed(node: TreeNode, deps: PinCommandDeps): Promise<boo
   );
 }
 
-function removeIfTyped(node: TreeNode, pin: string | undefined, deps: PinCommandDeps): Promise<void> {
-  return pin === undefined || pin.length === 0 ? Promise.resolve() : removeOne(node, pin, deps);
+/** What the person opened the entry with for this command, and the session's lock count from before they were asked. */
+interface Given {
+  readonly by: Opener;
+  readonly since: number;
 }
 
 /**
  * The run, which also takes the mark off, and then the grant.
  * `keepDamaged` is the person's answer to the damaged-value question below.
  */
-async function removeOne(node: TreeNode, pin: string, deps: PinCommandDeps, keepDamaged = false): Promise<void> {
-  const result = await removal(node, pin, deps, keepDamaged);
+async function removeOne(node: TreeNode, given: Given, deps: PinCommandDeps, keepDamaged = false): Promise<void> {
+  const result = await removal(node, given, deps, keepDamaged);
   if (result === undefined) {
     return;
   }
   forgetPin(deps.accountId, node.id);
   const waiting = await releaseWaiting(node, deps);
   deps.refresh();
-  void vscode.window.showInformationMessage(`${removedMessage(node.name, result)}${waiting}`);
+  void vscode.window.showInformationMessage(`${removedMessage(node.name, result, given.by)}${waiting}`);
 }
 
 /** The unwrap, or `undefined` having said why — a damaged value is a QUESTION, not a wrong PIN. */
-async function removal(node: TreeNode, pin: string, deps: PinCommandDeps, keepDamaged: boolean): Promise<UnprotectResult | undefined> {
+async function removal(node: TreeNode, given: Given, deps: PinCommandDeps, keepDamaged: boolean): Promise<UnprotectResult | undefined> {
   try {
-    return await unprotectEntity(deps.storage, deps.accountId, node.id, pin, { keepDamaged });
+    return await unprotectEntity(deps.storage, deps.accountId, node.id, given.by, { keepDamaged, since: given.since });
   } catch (error) {
-    await refused(node, pin, deps, error);
+    await refused(node, given, deps, error);
     return undefined;
   }
 }
@@ -218,20 +236,23 @@ const KEEP_DAMAGED = 'Remove the PIN from the rest';
  * value stopped claiming a PIN without anybody deciding that. Now nothing is written until the person
  * has read what it means and chosen to go ahead without that value.
  */
-async function refused(node: TreeNode, pin: string, deps: PinCommandDeps, error: unknown): Promise<void> {
+async function refused(node: TreeNode, given: Given, deps: PinCommandDeps, error: unknown): Promise<void> {
   if (!(error instanceof DamagedSlots)) {
-    void vscode.window.showWarningMessage(`${notRemoved(node.name, error)} ${describeError(error)}`);
+    void vscode.window.showWarningMessage(notRemoved(node.name, given.by, error));
     return;
   }
   const answer = await vscode.window.showWarningMessage(damagedQuestion(node.name, error.labels), { modal: true }, KEEP_DAMAGED);
-  if (answer === KEEP_DAMAGED) {
-    await removeOne(node, pin, deps, true);
+  if (!lockedSince(given.since, node.name) && answer === KEEP_DAMAGED) {
+    await removeOne(node, given, deps, true);
   }
 }
 
 /** Another window's change, a wait or a keychain that fails says nothing about the PIN, so the sentence does not either. */
-function notRemoved(name: string, error: unknown): string {
-  return error instanceof PinRefused ? `That PIN does not open "${name}".` : `The protection of "${name}" could not be removed.`;
+function notRemoved(name: string, by: Opener, error: unknown): string {
+  if (!(error instanceof PinRefused)) {
+    return `The protection of "${name}" could not be removed. ${describeError(error)}`;
+  }
+  return typeof by === 'string' ? `That PIN does not open "${name}". ${describeError(error)}` : WRONG_KEY;
 }
 
 function damagedQuestion(name: string, labels: readonly string[]): string {
@@ -242,14 +263,17 @@ function damagedQuestion(name: string, labels: readonly string[]): string {
 }
 
 /** What was done — and what was NOT: a damaged value left as it was, kept values under another PIN. */
-function removedMessage(name: string, result: UnprotectResult): string {
+function removedMessage(name: string, result: UnprotectResult, by: Opener): string {
   const damaged = result.damaged.length === 0 ? '' : ` Its ${result.damaged.join(', ')} could not be opened and was left exactly as it was.`;
-  const foreign = result.foreignKept === 0 ? '' : keptForeignNote(result.foreignKept);
+  const foreign = result.foreignKept === 0 ? '' : keptForeignNote(result.foreignKept, by);
   return `"${name}" is no longer protected with its own PIN.${damaged}${foreign}`;
 }
 
-function keptForeignNote(count: number): string {
+function keptForeignNote(count: number, by: Opener): string {
   const stay = count === 1 ? 'stays' : 'stay';
+  if (typeof by === 'object') {
+    return ` ${valueCount(count)} in its kept versions ${stay} sealed under the PIN ${count === 1 ? 'it was' : 'they were'} saved with.`;
+  }
   return ` ${valueCount(count)} in its kept versions ${isAre(count)} sealed under a different PIN and ${stay} sealed.`;
 }
 
