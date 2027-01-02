@@ -61,7 +61,18 @@ async function chosen(asked: Asking, touches: readonly Touch[], words: HowWords,
     void vscode.window.showWarningMessage(answer.failed); // whole: the list's own line is short
     answer = await askedOnce(asked, touches, words, askPin, answer.failed);
   }
-  return 'given' in answer ? answer.given : undefined;
+  return givenSince(asked.since, 'given' in answer ? answer.given : undefined);
+}
+
+/** What was given — but nothing when a lock came while it was: whoever asked says so, and nobody is left with a key. */
+function givenSince(since: number, given: Given): Given {
+  if (pinEpoch() === since) {
+    return given;
+  }
+  if (typeof given === 'object') {
+    given.forget();
+  }
+  return undefined;
 }
 
 type Answer = { readonly given: Given } | { readonly failed: string };

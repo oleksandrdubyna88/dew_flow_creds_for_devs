@@ -79,7 +79,7 @@ async function removeThese(node: TreeNode, names: readonly string[], since: numb
     return;
   }
   const typed = await typedFor(node, deps, PIN_TO_REMOVE, since);
-  if (typed !== undefined && (await agreed(node.name, names))) {
+  if (typed !== undefined && (await agreed(node.name, names, since))) {
     await removeAll(node, typed, deps);
   }
 }
@@ -92,10 +92,10 @@ async function removeAll(node: TreeNode, typed: TypedPin, deps: PinCommandDeps):
     : vscode.window.showWarningMessage(outcome.reason));
 }
 
-async function agreed(name: string, names: readonly string[]): Promise<boolean> {
+async function agreed(name: string, names: readonly string[], since: number): Promise<boolean> {
   const detail = `${capitalised(listed(names))} will no longer open it. The PIN stays. Old backups still open with ${names.length === 1 ? 'it' : 'them'}. To keep one, add it again with a touch.`;
   const answer = await vscode.window.showWarningMessage(`Remove every fingerprint and security key from "${name}"?`, { modal: true, detail }, REMOVE);
-  return answer === REMOVE;
+  return !lockedSince(since, name) && answer === REMOVE;
 }
 
 function capitalised(text: string): string {
@@ -132,10 +132,13 @@ async function typedFor(node: TreeNode, deps: PinCommandDeps, prompt: string, si
     return undefined;
   }
   const pin = await askEntryPin(prompt, node.name);
-  return pin === undefined || pin === '' ? undefined : checkedOrSaid(deps, at, pin, since);
+  return lockedSince(since, node.name) ? undefined : checkedOrSaid(deps, at, pin ?? '', since);
 }
 
 async function checkedOrSaid(deps: PinCommandDeps, at: EntryAt, pin: string, since: number): Promise<TypedPin | undefined> {
+  if (pin === '') {
+    return undefined; // the box was dismissed
+  }
   const checked = await working(`Checking the PIN of "${at.entryName}"…`, () => checkTypedPin(deps.storage, at, pin, since));
   if (checked.kind === 'checked') {
     return checked.typed;

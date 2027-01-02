@@ -40,20 +40,10 @@ export async function askedForRemoval(asked: Asked): Promise<Opener | undefined>
     return undefined; // locked while the entry was looked at: nothing is asked
   }
   const given = await askedBy(ways, entryName);
-  if (lockedSince(since, entryName)) { // the list and the browser step end in silence then, and a PIN typed after it is not tried
-    forgotten(given);
-    return undefined;
-  }
-  return usable(given);
+  return lockedSince(since, entryName) ? undefined : usable(given); // the list gives nothing after a lock, and a PIN typed after it is not tried
 }
 
 type Given = Awaited<ReturnType<NonNullable<Ways['choose']>>>;
-
-function forgotten(given: Given): void {
-  if (typeof given === 'object') {
-    given.forget();
-  }
-}
 
 function usable(given: Given): Opener | undefined {
   if (given === NOT_ITS_KEY) {

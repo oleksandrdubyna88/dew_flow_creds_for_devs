@@ -171,7 +171,12 @@ async function tried(envelope: SecretEnvelope, gate: PinGate, given: Opener | ty
   if (typeof given === 'object') {
     return released(envelope, gate, given, since);
   }
-  return dismissed(given) ? { kind: 'cancelled' } : typed(envelope, gate, given, since);
+  return dismissed(given) ? stopped(gate, since) : typed(envelope, gate, given, since);
+}
+
+/** Nothing was given: the person stopped — or a lock ended the question, and a list or a touch that was under way ends in silence then. */
+function stopped(gate: PinGate, since: number): PinOpen {
+  return pinEpoch() === since ? { kind: 'cancelled' } : { kind: 'interrupted', reason: interruptedReason(gate.entryName) };
 }
 
 /** The wait's sentence while one runs. */

@@ -146,6 +146,7 @@ async function again(adding: AddingTo, kind: AuthenticatorKind, ids: readonly st
   let got = await touch();
   while ('failed' in got) {
     const answer = await vscode.window.showWarningMessage(describeError(got.failed), { modal: true }, TRY_AGAIN, REGISTER_AGAIN);
+    refuseAfterLock(adding);
     if (answer !== TRY_AGAIN) {
       return answer === REGISTER_AGAIN ? register() : { said: describeError(got.failed), seen: true }; // back to the list, where another one can be chosen
     }
@@ -211,6 +212,7 @@ async function knownHello(adding: AddingTo): Promise<Got> {
 
 async function newKey(adding: AddingTo, known: readonly AuthenticatorItem[]): Promise<Got> {
   const label = await askedName(keyItems(known).map((item) => item.label));
+  refuseAfterLock(adding);
   return label === undefined ? undefined : registeredKey(adding, label);
 }
 

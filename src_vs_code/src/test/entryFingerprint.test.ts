@@ -305,33 +305,46 @@ test('a vault locked while a command still looks at the entry asks for nothing',
   }
 });
 
-test('Remove PIN Protection, when the vault locks while it asks, says so once and changes nothing', async () => {
-  const typing = (p: Person, lock: () => void): void => {
+test('a vault locked while a question of any command is open ends it, is said once, and changes nothing', async () => {
+  type Lock = () => void;
+  const answering = (p: Person, lock: Lock, answers: readonly (string | undefined)[]): void => {
+    const left = [...answers];
     p.types.shift = () => {
-      lock();
-      return PIN;
+      (left.length === 1 ? lock : (): void => undefined)(); // while the last box is open
+      return left.shift();
     };
   };
-  const while_: Record<string, (p: Person, lock: () => void, browser: Browser) => void> = {
-    'the list is open, a key chosen': (p, lock) => void ((p.during.list = lock), p.picks.push('Security key')),
-    'the list is open, the PIN chosen': (p, lock) => void ((p.during.list = lock), p.picks.push('Enter the PIN')),
-    'the previous versions are asked about': (p, lock) => void (p.picks.push('Security key'), p.s.modalAnswers.push(async () => (lock(), 'Leave Them Sealed'))),
-    'the browser waits for the touch': (p, lock, browser) => {
-      p.picks.push('Security key');
-      p.s.modalAnswers.push('Leave Them Sealed');
-      browser.during = lock;
-    },
-    'the PIN box of the list is open': (p, lock) => (p.picks.push('Enter the PIN'), typing(p, lock)),
+  const listOpen = (pick: string) => (p: Person, lock: Lock) => void ((p.during.list = lock), p.picks.push(pick));
+  const question = (p: Person, lock: Lock, answer: string | undefined): void => void p.s.modalAnswers.push(() => (lock(), Promise.resolve(answer)));
+  const commands: Record<string, (p: Person) => Promise<unknown>> = {
+    door: async (p) => p.s.warnings.push(JSON.stringify(await open(p))),
+    unprotect: (p) => p.w.commands.unprotectEntry(nodeOf(p), depsOf(p)),
+    add: (p) => p.w.authenticators.addToEntry(nodeOf(p), depsOf(p)),
+    remove: (p) => p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p)),
   };
+  const moments: [keyof typeof commands, string, (p: Person, lock: Lock, browser: Browser) => void][] = [
+    ['door', 'the list, a key chosen', listOpen('Security key')],
+    ['door', 'the PIN box, a wrong PIN typed', (p, lock) => (p.picks.push('Enter the PIN'), answering(p, lock, ['wrong']))],
+    ['unprotect', 'the list, a key chosen', listOpen('Security key')],
+    ['unprotect', 'the list, the PIN chosen', listOpen('Enter the PIN')],
+    ['unprotect', 'the question about previous versions', (p, lock) => (p.picks.push('Security key'), question(p, lock, 'Leave Them Sealed'))],
+    ['unprotect', 'the browser step', (p, lock, browser) => void (p.picks.push('Security key'), p.s.modalAnswers.push('Leave Them Sealed'), (browser.during = lock))],
+    ['unprotect', 'the PIN box', (p, lock) => (p.picks.push('Enter the PIN'), answering(p, lock, [PIN]))],
+    ['remove', 'the PIN box, dismissed', (p, lock) => answering(p, lock, [undefined])],
+    ['remove', 'the last question, dismissed', (p, lock) => (p.types.push(PIN), question(p, lock, undefined))],
+    ['add', 'the name of a new key, dismissed', (p, lock) => (p.picks.push('Another security key'), answering(p, lock, [PIN, undefined]))],
+    ['add', 'the question after a failed touch', (p, lock, browser) => void (p.types.push(PIN), p.picks.push('Security key'), (browser.holds.length = 0), question(p, lock, undefined))],
+  ];
   const saved = await entryWith([BLUE]);
-  for (const [moment, happens] of Object.entries(while_)) {
+  for (const [command, moment, happens] of moments) {
     const on = disk(saved);
     const browser = new Browser([{ id: 'blue', attachment: 'cross-platform' }]);
     const p = personAt(on, browser);
     happens(p, () => p.w.session.forgetAllPins(), browser);
-    await p.w.commands.unprotectEntry(nodeOf(p), depsOf(p));
-    assert.equal(p.s.warnings.filter((said) => /vaults were locked/.test(said)).length, 1, `${moment}: ${p.w.said()}`);
-    assert.equal(on.copies.length, 0, `${moment}: something was stored`);
+    await commands[command](p);
+    const said = JSON.stringify(p.s.warnings);
+    assert.equal(said.split('vaults were locked').length - 1, 1, `${command}, ${moment}: ${said}`);
+    assert.deepEqual([on.copies.length, wrongOn(p, ENTRY)], [0, 0], `${command}, ${moment}: something was stored, or counted`);
   }
 });
 

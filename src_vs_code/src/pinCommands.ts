@@ -242,7 +242,7 @@ async function refused(node: TreeNode, given: Given, deps: PinCommandDeps, error
     return;
   }
   const answer = await vscode.window.showWarningMessage(damagedQuestion(node.name, error.labels), { modal: true }, KEEP_DAMAGED);
-  if (answer === KEEP_DAMAGED) {
+  if (!lockedSince(given.since, node.name) && answer === KEEP_DAMAGED) {
     await removeOne(node, given, deps, true);
   }
 }
