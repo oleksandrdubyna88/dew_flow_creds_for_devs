@@ -99,6 +99,13 @@ export function secretMapsOf(bundle: Partial<Record<SecretMapKey, Record<string,
   return maps;
 }
 
+/** The maps of a bundle that comes in, with the notes of a file from before 0.20, which stand in the entry itself (#632). */
+export function incomingMaps(bundle: Parameters<typeof secretMapsOf>[0] & { readonly nodes: readonly LegacyNoted[] }): SecretMaps {
+  const maps = secretMapsOf(bundle);
+  const old = bundle.nodes.flatMap((node) => [legacyNoteOf(node, maps)].filter((note) => note !== undefined).map((note) => [node.id, note]));
+  return { ...maps, notes: { ...maps.notes, ...(Object.fromEntries(old) as Record<string, string>) } };
+}
+
 /** One entity's secrets, kind by kind, into the maps — absent kinds leave no entry. */
 export async function readKindsInto(
   chest: SecretChest,
@@ -205,8 +212,13 @@ export async function readSecretMaps(
   return maps;
 }
 
+interface LegacyNoted {
+  readonly id: string;
+  readonly details?: { readonly notes?: string };
+}
+
 /** A pre-0.20 note still in plaintext metadata, when no stored note has replaced it. */
-function legacyNoteOf(node: { id: string; details?: { notes?: string } }, maps: SecretMaps): string | undefined {
+function legacyNoteOf(node: LegacyNoted, maps: SecretMaps): string | undefined {
   const stored = maps.notes[node.id];
   return stored === undefined ? nonEmpty(node.details?.notes) : undefined;
 }

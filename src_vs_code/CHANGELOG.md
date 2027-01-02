@@ -30,6 +30,14 @@ removal starts again with the new value, and a restore keeps it as a previous ve
 When *Remove PIN Protection…* stops for another reason than the PIN, for example a keychain that fails, the message no longer says
 that the PIN does not open the entry.
 
+### Fixed — a restore from a file (#632)
+
+- **A file from before the key of the vault was changed opens again.** In an open window it was called altered, and no PIN was asked. It is now opened by its own PIN or key, and today's key and saved PIN stay as they are.
+- **After the system keychain was reset, sync goes on once a restore is done.** Until now it stayed paused until VS Code was started again.
+- A file written before version 0.20 keeps its notes.
+- A file whose notes, configs or login fields are malformed is refused before anything is written, in a sync too.
+- Every release now has to bring a vault back from a file in a second, empty VS Code. The help says what a file does not contain.
+
 ### Fixed — a query that cannot be read as it is, is refused before you are asked (#519)
 
 - You allow an agent's query by reading it. For every type of database a query is now refused when it holds a control or formatting character or another one that is not seen, a blank other than the ordinary space, more than 5 blank lines in a row, or a gap wider than 100 blanks within a line. Tabs, ordinary line ends and ordinary emoji are allowed. The same holds for the statement with which an agent changes a stored password. The agent is told what it is and where it stands.

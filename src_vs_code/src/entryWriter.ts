@@ -1,8 +1,8 @@
 import { NOTHING_OPENED, type EditPrefill } from './editPrefill';
 import { EntityFields, parseFields, serializeFields } from './entityFields';
 import { lockedSlotCount } from './entityPin';
-import { asLive } from './entryHeader';
-import type { Opener } from './entryKey';
+import { stillOpenedBy, withLiveHeader } from './entryHeader';
+import type { EntryHeader, Opener } from './entryKey';
 import { sealText } from './sealValue';
 import { PaymentFields, parsePaymentFields, serializePaymentFields } from './paymentFields';
 import type { SettledPin } from './pinOnCreate';
@@ -246,7 +246,7 @@ type Seal = (value: string) => Promise<StoredSecret>;
  *
  * <p>Every raw setter call is committed under the storage's cross-window lease, as the plain writer's
  * are; the sealing itself runs before, outside it ({@link put}). A value sealed under the entry's key is checked
- * there too, and takes the entry's authenticators as they are at that moment (`entryHeader.asLive`).</p>
+ * there too, and takes the entry's authenticators as they are at that moment (`entryHeader.withLiveHeader`).</p>
  */
 function sealingWriter(storage: StorageManager, a: string, e: string, by: Opener, opened: EditPrefill, guard: CommitGuard): EntryWriter {
   const seal: Seal = async (value) => stored(await sealText(value, a, by));
@@ -254,12 +254,12 @@ function sealingWriter(storage: StorageManager, a: string, e: string, by: Opener
   const under: Under = (write) =>
     storage.writes.run(async () => {
       await guard();
-      await write();
+      await write(await stillOpenedBy(storage, a, e, by)); // for a value that is cleared or stands outside the PIN too: a key that was taken away changes nothing
     });
-  const commit: Commit = (sealed, write) => under(async () => write(sealed === undefined ? undefined : await asLive(storage, a, e, by, sealed)));
+  const commit: Commit = (sealed, write) => under((header) => write(sealed === undefined ? undefined : withLiveHeader(sealed, by, header)));
   return {
-    // An empty password means "keep" — nothing is sealed, and the setter keeps for `undefined` as it does for `''`.
-    setPassword: (_a, _e, v) => put(v === undefined || v.length === 0 ? Promise.resolve(undefined) : seal(v), commit, (s) => storage.setPassword(a, e, s)),
+    // An empty password means "keep" — nothing is sealed and nothing is written.
+    setPassword: (_a, _e, v) => (v === undefined || v.length === 0 ? Promise.resolve() : putValue(seal(v), commit, (s) => storage.setPassword(a, e, s))),
     setPrivateKey: (_a, _e, v) => putValue(seal(v), commit, (s) => storage.setPrivateKey(a, e, s)),
     setVpnConfig: (_a, _e, v) => putValue(seal(v), commit, (s) => storage.setVpnConfig(a, e, s)),
     setTotp: (_a, _e, v) => sealIfChanged(opened.totp, v, seal, (sealed) => putValue(sealed, commit, (s) => storage.setTotp(a, e, s))),
@@ -280,8 +280,8 @@ function sealingWriter(storage: StorageManager, a: string, e: string, by: Opener
   };
 }
 
-/** One raw setter call under the storage's cross-window lease — the commit, and nothing slow, inside it. */
-type Under = (write: () => Promise<void>) => Promise<void>;
+/** One raw setter call under the storage's cross-window lease — the commit, and nothing slow, inside it. It is given the entry's header as it is then. */
+type Under = (write: (header: EntryHeader | undefined) => Promise<void>) => Promise<void>;
 
 /** The same for a sealed value, handed to its setter in the form it may be stored in at that moment; nothing stays nothing. */
 type Commit = (sealed: StoredSecret | undefined, write: (value: StoredSecret | undefined) => Promise<void>) => Promise<void>;

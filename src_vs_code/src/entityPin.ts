@@ -1,5 +1,5 @@
 import { SECRET_SLOTS, SecretSlot } from './entitySlots';
-import { EntryAsRead, LiveValue, asLive, entryAsRead, ifUnchanged } from './entryHeader';
+import { EntryAsRead, LiveValue, asLive, entryAsRead, ifUnchanged, stillOpenedBy } from './entryHeader';
 import type { Opener } from './entryKey';
 import { protectionDecision } from './syncPinRule';
 import { OpenedHistory, firstSealedKept, openHistory, rewriteHistory } from './historyPin';
@@ -217,10 +217,12 @@ export async function unprotectEntity(
   for (let turn = 0; turn < TURNS; turn += 1) {
     stillOpen(); // before the PIN is tried, so it is no wrong guess, and before damaged values are named
     const before = await entryAsRead(storage, accountId, entityId);
+    await keyStillGood(storage, accountId, entityId, by); // here, so an old key is called that and not a wrong PIN
     const { live, kept } = await openedEntry(before, accountId, entityId, by, turn > 0);
     refuseDamaged(live.damaged, options.keepDamaged === true);
     const wrote = await ifUnchanged(storage, accountId, entityId, before, async () => {
       stillOpen();
+      await keyStillGood(storage, accountId, entityId, by); // and again: the opening took a while
       for (const [slot, value] of live.opened) {
         await slot.store(storage, accountId, entityId, value);
       }
@@ -234,6 +236,13 @@ export async function unprotectEntity(
     }
   }
   throw new Error('It is being changed in another window. Nothing has been changed here — try again.');
+}
+
+/** An entry with nothing sealed left does not say whose key it is: one that another window took away must not take the protection off. */
+async function keyStillGood(storage: StorageManager, accountId: string, entityId: string, by: Opener): Promise<void> {
+  if (typeof by === 'object') {
+    await stillOpenedBy(storage, accountId, entityId, by);
+  }
 }
 
 /** The entry opened in memory; `proven` once the PIN has opened it in an earlier turn. */

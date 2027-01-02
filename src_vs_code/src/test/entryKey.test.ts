@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Opener } from '../entryKey';
+import type { EntryWriter } from '../entryWriter';
 import { withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
 import { mergeProfiles } from '../syncMerge';
@@ -229,21 +230,36 @@ test('a window that missed a removal, or the end of the protection, writes nothi
     await w.storage.deletePassword(ACCOUNT, ENTRY);
   };
   const unprotected = (w: Window): Promise<unknown> => w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, PIN);
-  for (const [there, restores] of [[removeAll, false], [emptied, false], [unprotected, false], [removeAll, true]] as const) {
+  // An entry an older version saved into gets a new key with the next authenticator, be it the one it had.
+  const rekeyedAndEmptied = async (w: Window): Promise<void> => {
+    await savedByOldVersion(w, 'setNotes', 'from an older version');
+    await add(w, LAPTOP);
+    await w.storage.setNotes(ACCOUNT, ENTRY, undefined);
+    await w.storage.deletePassword(ACCOUNT, ENTRY);
+  };
+  const uses = {
+    save: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setNotes(ACCOUNT, ENTRY, 'late'),
+    clear: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setSecondRaw(ACCOUNT, ENTRY, undefined),
+    attach: (_a: Window, _key: Opener, writer: EntryWriter) => writer.setAttachment(ACCOUNT, ENTRY, 'AAAA'),
+    restore: (a: Window, key: Opener) => a.restore.restoreVersion(a.storage, ACCOUNT, ENTRY, asVersion({ notes: 'late' }), key),
+    unprotect: (a: Window, key: Opener) => a.pin.unprotectEntity(a.storage, ACCOUNT, ENTRY, key),
+  };
+  for (const [there, use] of [[removeAll, 'save'], [emptied, 'save'], [unprotected, 'save'], [rekeyedAndEmptied, 'save'], [removeAll, 'clear'], [removeAll, 'attach'], [removeAll, 'restore'], [removeAll, 'unprotect'], [emptied, 'unprotect']] as const) {
     const on = disk(await enrolledEntry());
     const a = windowOver(on);
     await openByTouch(a, LAPTOP);
     const writer = await savingWriter(a);
     const key = must(a.session.grantedOpener(ACCOUNT, ENTRY));
     await there(windowOver(on));
-    const before = JSON.stringify([...on.now().secrets]);
+    const before = JSON.stringify([...on.now().secrets, ...on.now().state]);
 
     await assert.rejects(
-      restores ? a.restore.restoreVersion(a.storage, ACCOUNT, ENTRY, asVersion({ notes: 'late' }), key) : writer.setNotes(ACCOUNT, ENTRY, 'late'),
+      uses[use](a, key, writer),
       /was changed — in another window or by a sync/,
+      `${there.name}, then ${use}`,
     );
 
-    assert.equal(JSON.stringify([...on.now().secrets]), before, 'something was stored');
+    assert.equal(JSON.stringify([...on.now().secrets, ...on.now().state]), before, `${there.name}, then ${use}: something was stored`);
     assert.equal(a.session.grantedOpener(ACCOUNT, ENTRY), undefined, 'the old key is still remembered');
   }
 });
@@ -271,7 +287,7 @@ test('what the person opened the entry with meanwhile is not forgotten when the 
   const on = disk(await enrolledEntry());
   const looks: Record<string, (w: Window, old: Opener) => Promise<unknown>> = {
     'before a door': (w) => w.header.dropStaleKey(w.storage, ACCOUNT, ENTRY),
-    'before a write': (w, old) => assert.rejects(w.header.stillOpenedBy(w.storage, ACCOUNT, ENTRY, old), /was changed — in another window or by a sync/),
+    'before a write': (w, old) => assert.rejects(w.header.stillOpenedBy(w.storage, ACCOUNT, ENTRY, old), /locked again/),
   };
   for (const [name, look] of Object.entries(looks)) {
     const there = disk(on.now());
@@ -397,6 +413,54 @@ test('a removal of the protection that a lock overtook opens nothing: no wrong P
   assert.equal(on.copies.length, writes);
 });
 
+test('a lock after a save, a restore or a removal was prepared with the key stops it; one in the middle of the writing leaves one header', async () => {
+  const version = asVersion({ notes: 'late', password: 'late too' });
+  const uses: Record<string, (w: Window, key: Opener) => Promise<unknown>> = {
+    save: async (w) => (await savingWriter(w)).setNotes(ACCOUNT, ENTRY, 'late'),
+    restore: (w, key) => w.restore.restoreVersion(w.storage, ACCOUNT, ENTRY, version, key),
+    unprotect: (w, key) => w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, key),
+  };
+  const opened = async (): Promise<{ on: Disk; w: Window; key: Opener }> => {
+    const on = disk(await enrolledEntry());
+    const w = windowOver(on);
+    await openByTouch(w, LAPTOP);
+    return { on, w, key: must(w.session.grantedOpener(ACCOUNT, ENTRY)) };
+  };
+  for (const [name, use] of Object.entries(uses)) {
+    const { on, w, key } = await opened();
+    meanwhile(w, () => Promise.resolve(w.session.forgetAllPins()));
+    on.copies.length = 0;
+    await assert.rejects(use(w, key), /locked again/, name);
+    assert.equal(on.copies.length, 0, `${name}: something was stored after the lock`);
+  }
+
+  // A restore reads the entry three times before its first write: whose key it is, what to change, what to record.
+  for (const lockAt of [1, 2, 3]) {
+    const { on, w, key } = await opened();
+    const getPassword = w.storage.getPassword.bind(w.storage);
+    let reads = 0;
+    w.storage.getPassword = async (...given) => {
+      reads += 1;
+      const value = await getPassword(...given);
+      (reads === lockAt ? w.session.forgetAllPins : (): void => undefined)();
+      return value;
+    };
+    on.copies.length = 0;
+    await assert.rejects(uses.restore(w, key), /locked again/, `a lock during reading ${lockAt}`);
+    assert.equal(on.copies.length, 0, `a restore was written although the lock came during reading ${lockAt}`);
+  }
+
+  const { on, w, key } = await opened();
+  await add(windowOver(on), STICK);
+  const setNotes = w.storage.setNotes.bind(w.storage);
+  w.storage.setNotes = (...given) => {
+    w.session.forgetAllPins();
+    return setNotes(...given);
+  };
+  await w.restore.restoreVersion(w.storage, ACCOUNT, ENTRY, version, key);
+  assertOneHeader(await heldIn(on.now()), [LAPTOP.credentialId, STICK.credentialId]);
+});
+
 test('the typed PIN is a guess that is counted, and an entry it does not open whole is refused by name', async () => {
   const on = disk(await enrolledEntry());
   const w = windowOver(on);
@@ -451,6 +515,33 @@ test('an authenticator belongs to one entry: the whole values of another entry w
   w.session.forgetPin(ACCOUNT, 'e2');
   assert.equal((await w.admission.admit(w.storage, ACCOUNT, 'e2', touch(w, STICK, 'e2'))).kind, 'in');
   assert.equal((await openByTouch(w, LAPTOP)).kind, 'in', 'the entry it was added to still opens');
+});
+
+test('an authenticator whose stored item was changed or is damaged is not kept in silence: the next one gets a new key, and it is named to be added again', async () => {
+  const changes: Record<string, object> = { 'another label': { label: 'renamed' }, 'another ciphertext': { data: 'AAAA' }, 'no tag': { tag: undefined }, 'one more field': { added: true }, 'a kind of a later version': { kind: 'later', label: 'from later' } };
+  for (const [name, change] of Object.entries(changes)) {
+    const w = windowOver(disk(await enrolledEntry()));
+    const before = wrapOf(carried(await w.storage.getPassword(ACCOUNT, ENTRY)));
+    for (const slot of ['Notes', 'Password'] as const) {
+      const lock = lockOf(carried(await w.storage[`get${slot}`](ACCOUNT, ENTRY)));
+      const [item] = must(lock.keyWraps);
+      await w.storage[`set${slot}`](ACCOUNT, ENTRY, stored(JSON.stringify({ v: 1, lock: { ...lock, keyWraps: [{ ...item, ...change }] } })));
+    }
+    assert.deepEqual(await add(w, STICK), ['label' in change ? change.label : LAPTOP.label], name);
+    const now = must(carried(await w.storage.getPassword(ACCOUNT, ENTRY)));
+    assert.deepEqual([idsOf(now), wrapOf(now) === before, await withPin(now)], [[STICK.credentialId], false, 'hunter2'], name);
+  }
+});
+
+test('an authenticator that released less than a whole secret is not added, and opens nothing', async () => {
+  const on = disk(await enrolledEntry());
+  const w = windowOver(on);
+  on.copies.length = 0;
+  for (const prfSecret of [Buffer.alloc(0), LAPTOP.prfSecret.subarray(0, 31)]) {
+    await assert.rejects(add(w, { ...STICK, prfSecret }), /did not release/);
+    assert.equal(await w.openers.releasedKey(w.storage, ACCOUNT, ENTRY, LAPTOP.credentialId, prfSecret), undefined);
+  }
+  assert.equal(on.copies.length, 0);
 });
 
 // ---- sync ----

@@ -209,7 +209,7 @@ const read = new Map<string, Promise<string>>();
 /** Opened the way the released 1.35.2 does it, with the PIN alone; a value in the clear is itself. Throws when it does not open. */
 export function withPin(raw: string, pin = PIN): Promise<string> {
   const key = `${pin}\u0000${raw}`;
-  const known = read.get(key) ?? (raw.startsWith('{"v":1,"lock"') ? openedBy1352(raw, ACCOUNT, pin) : Promise.resolve(raw));
+  const known = read.get(key) ?? (/^\{"v":1,("woven":true,)?"lock"/.test(raw) ? openedBy1352(raw, ACCOUNT, pin) : Promise.resolve(raw));
   read.set(key, known);
   return known;
 }

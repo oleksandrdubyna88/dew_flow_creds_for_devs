@@ -1,4 +1,4 @@
-import { Authenticator, AuthenticatorItem, EntryHeader, EntryKey, MOST_AUTHENTICATORS, Opener, authenticatorsOf, entryKeyByPin, isOwnKey, newEntryKey, openEntryKeyWrap, unusableIn, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
+import { Authenticator, AuthenticatorItem, EntryHeader, EntryKey, MOST_AUTHENTICATORS, Opener, authenticatorsOf, entryKeyByPin, isOwnKey, namesIn, newEntryKey, openEntryKeyWrap, unusableIn, withAuthenticator, wrapEntryKey, zeroedIfItFails } from './entryKey';
 import { EntryAsRead, LiveValue, decisionsOf, entryAsRead, headerAmong, headersOf, ifUnchanged, liveValues, oneHeader, openerNow } from './entryHeader';
 import type { SecretSlot } from './entitySlots';
 import { attemptUnlock, cooldownMs, coolingReason, retryGranted } from './pinAttempts';
@@ -30,10 +30,10 @@ export interface EntryAt {
 }
 
 /** Said with the PIN box when some value still carries an authenticator and not all values carry the same. */
-export const PART_WITHOUT = 'Part of this entry was saved without the fingerprint. Enter the PIN, then add or remove the fingerprint again.';
+export const PART_WITHOUT = 'Part of this entry was saved without the fingerprint or security key. Enter the PIN, then add or remove it again.';
 
 /** Said with the PIN box when the entry carries authenticators and this version can use none of them. */
-export const NONE_USABLE = 'This version cannot use the fingerprint or key saved with this entry. Enter the PIN, then add or remove the fingerprint again.';
+export const NONE_USABLE = 'This version cannot use the fingerprint or key saved with this entry. Enter the PIN, then add or remove it again.';
 
 /** Why an entry with authenticators asks for its PIN alone. */
 export type WhyOnlyPin = typeof PART_WITHOUT | typeof NONE_USABLE;
@@ -196,6 +196,8 @@ export type HeaderChange = { readonly kind: 'done'; readonly dropped: readonly s
 interface Prepared {
   readonly values: readonly (readonly [SecretSlot, StoredSecret])[];
   readonly dropped: readonly string[];
+  /** Whether a key that an authenticator could open is given up: a decision about the protection, which ends that key in every window. */
+  readonly endsKey: boolean;
 }
 
 /** An authenticator and the secret it released for this account. The secret is the caller's to zero. */
@@ -210,10 +212,10 @@ export interface Released extends Authenticator {
  */
 export async function addAuthenticator(storage: StorageManager, typed: TypedPin, released: Released, now: number = Date.now()): Promise<HeaderChange> {
   const { accountId, entityId } = typed.at;
-  const outcome = await changed(storage, typed, (opened) => withOneMore(opened, typed, released, now), async (values) => {
+  const outcome = await changed(storage, typed, (opened) => withOneMore(opened, typed, released, now), async ({ values, endsKey }) => {
     // Stamped as changed, so it syncs — first, or a crash after the last value would leave a change no other computer
-    // hears of. No decision about the PIN.
-    await storage.updateNodeFields(accountId, entityId, {});
+    // hears of. A decision about the protection only when the entry had another key that an authenticator opened.
+    await storage.updateNodeFields(accountId, entityId, endsKey ? protectionDecision(true) : {});
     await storeEach(storage, typed.at, values); // the password last, as the slot table orders them
   });
   if (outcome.kind === 'done') {
@@ -230,7 +232,7 @@ export async function addAuthenticator(storage: StorageManager, typed: TypedPin,
  */
 export async function removeAuthenticators(storage: StorageManager, typed: TypedPin, now: number = Date.now()): Promise<HeaderChange> {
   const { accountId, entityId } = typed.at;
-  const outcome = await changed(storage, typed, (opened) => underNewKey(opened, typed, undefined, now), async (values) => {
+  const outcome = await changed(storage, typed, (opened) => underNewKey(opened, typed, undefined, now), async ({ values }) => {
     await storage.updateNodeFields(accountId, entityId, protectionDecision(true));
     await storage.replaceHistory(accountId, entityId, (kept) => kept);
     await storeEach(storage, typed.at, [...values].reverse());
@@ -249,7 +251,7 @@ async function changed(
   storage: StorageManager,
   typed: TypedPin,
   prepare: (opened: readonly Opened[]) => Promise<Prepared | Refused>,
-  write: (values: Prepared['values']) => Promise<void>,
+  write: (made: Prepared) => Promise<void>,
 ): Promise<HeaderChange> {
   for (let turn = 0; turn < TURNS; turn += 1) {
     const before = await entryAsRead(storage, typed.at.accountId, typed.at.entityId);
@@ -274,11 +276,11 @@ async function fitAndOpened(storage: StorageManager, before: EntryAsRead, typed:
 }
 
 /** Nothing when the entry is no longer what was read; the refusal when a lock, a sign-out or another window's decision came first. */
-async function writtenOnce(storage: StorageManager, typed: TypedPin, before: EntryAsRead, made: Prepared, write: (values: Prepared['values']) => Promise<void>): Promise<HeaderChange | undefined> {
+async function writtenOnce(storage: StorageManager, typed: TypedPin, before: EntryAsRead, made: Prepared, write: (made: Prepared) => Promise<void>): Promise<HeaderChange | undefined> {
   let ended: Refused | undefined;
   const wrote = await ifUnchanged(storage, typed.at.accountId, typed.at.entityId, before, async () => {
     ended = typed.ended(storage);
-    await (ended === undefined ? write(made.values) : Promise.resolve());
+    await (ended === undefined ? write(made) : Promise.resolve());
   });
   return wrote ? (ended ?? { kind: 'done', dropped: made.dropped }) : undefined;
 }
@@ -339,14 +341,14 @@ async function ownKey(header: EntryHeader | undefined, typed: TypedPin): Promise
 async function underSameKey(opened: readonly Opened[], { raw, header }: OwnKey, typed: TypedPin, released: Released, now: number): Promise<Prepared> {
   const next = await zeroedIfItFails(raw, () => withAuthenticator(header, wrapEntryKey(raw, header.wrap, typed.at, released, released.prfSecret, now)));
   const values = await sealedUnder(opened, new EntryKey(raw, next, 0), (one) => (one.read.kind === 'locked' ? withKeyWraps(one.raw, next.keyWraps) : undefined));
-  return { values, dropped: [] };
+  return { values, dropped: [], endsKey: false };
 }
 
 /** A new key for every value, held by the PIN — and by this one authenticator, when one is added. */
 async function underNewKey(opened: readonly Opened[], typed: TypedPin, released: Released | undefined, now: number): Promise<Prepared> {
   const { key, header } = await newEntryKey(typed.at.accountId, typed.pin, now);
   const next = await zeroedIfItFails(key, () => (released === undefined ? header : withAuthenticator(header, wrapEntryKey(key, header.wrap, typed.at, released, released.prfSecret, now))));
-  return { values: await sealedUnder(opened, new EntryKey(key, next, 0), () => undefined), dropped: namesOf(opened, released?.credentialId) };
+  return { values: await sealedUnder(opened, new EntryKey(key, next, 0), () => undefined), dropped: namesOf(opened, released?.credentialId), endsKey: headersOf(opened).some((had) => had.keyWraps !== undefined) };
 }
 
 /** Every value in its new stored form; the key is zeroed when the last one is made, however that ends. */
@@ -361,9 +363,8 @@ async function sealedUnder(opened: readonly Opened[], key: EntryKey, asIs: (one:
   });
 }
 
-/** The authenticators any live value still carried, by label, without the one being added. */
+/** What any live value still carried beside the PIN, by label, without the one being added. Each held the old key, so none can be kept under a new one. */
 function namesOf(opened: readonly Opened[], added: string | undefined): readonly string[] {
-  const items = headersOf(opened).flatMap(authenticatorsOf);
-  const names = new Map(items.filter((item) => item.id !== added).map((item) => [item.id, item.label ?? item.id] as const));
-  return [...names.values()];
+  const items = headersOf(opened).flatMap(namesIn).filter(({ id }) => id !== added);
+  return [...new Map(items.map(({ id, name }) => [id, name] as const)).values()];
 }

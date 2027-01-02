@@ -156,7 +156,9 @@ async function writeVersion(storage: StorageManager, accountId: string, entityId
   const live = liveEntry(storage, accountId, entityId);
   const header = await headerNow(storage, accountId, entityId, sealsUnder(under)); // before anything is recorded
   const plan = await planned(storage, accountId, entityId, wanted);
-  await storage.recordRevision(accountId, entityId, await snapshotForRevision(storage, accountId, live));
+  const today = await snapshotForRevision(storage, accountId, live);
+  stillHeld(sealsUnder(under)); // the last moment a lock stops it: from here on it ends whole
+  await storage.recordRevision(accountId, entityId, today);
   await (isPlainProof(under) ? writePlain(storage, accountId, entityId, plan, under) : writeSealed(storage, accountId, entityId, plan, (value) => withLiveHeader(value, under, header)));
   let details = restoredDetails(version, live.details);
   await storage.updateNodeFields(accountId, entityId, (node) => {
@@ -167,6 +169,12 @@ async function writeVersion(storage: StorageManager, accountId: string, entityId
     await slot.remove(storage, accountId, entityId);
   }
   return details;
+}
+
+function stillHeld(by: Opener | undefined): void {
+  if (typeof by === 'object') {
+    by.mustBeHeld();
+  }
 }
 
 /** The header every value of this restore takes. An entry protected otherwise meanwhile gets nothing restored, and nothing recorded. */

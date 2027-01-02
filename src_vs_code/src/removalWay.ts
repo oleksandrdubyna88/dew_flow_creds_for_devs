@@ -20,7 +20,7 @@ import { askEntryPin } from './pinPrompt';
 const PROMPT = 'Enter this entry’s PIN to remove its protection.';
 /** For an entry whose fingerprint or key is not offered: why, before the question. */
 const PROMPTS: Readonly<Record<WhyOnlyPin, string>> = {
-  [PART_WITHOUT]: `Part of this entry was saved without the fingerprint, so only the PIN opens all of it. ${PROMPT}`,
+  [PART_WITHOUT]: `Part of this entry was saved without the fingerprint or security key, so only the PIN opens all of it. ${PROMPT}`,
   [NONE_USABLE]: `This version cannot use the fingerprint or key saved with this entry. ${PROMPT}`,
 };
 
