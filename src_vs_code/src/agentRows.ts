@@ -26,6 +26,11 @@ export interface AgentSource {
 /** Of a tree that nobody wired: no section is drawn. */
 export const NO_AGENTS: AgentSource = { windows: () => [], marked: () => [], nameOf: () => undefined, now: () => Date.now() };
 
+/** Every window says what its agent holds, and it is nothing. A window that is silent or cannot be read may hold a key. */
+export function noKeyAnywhere(windows: readonly AgentWindow[]): boolean {
+  return windows.every((one) => one.kind === 'live' && one.keys.length + one.more === 0);
+}
+
 export type AgentElement = Extract<TreeElement, { kind: 'agentsRoot' | 'agentWindow' | 'agentKey' | 'agentNote' }>;
 
 const KINDS: ReadonlySet<string> = new Set(['agentsRoot', 'agentWindow', 'agentKey', 'agentNote']);

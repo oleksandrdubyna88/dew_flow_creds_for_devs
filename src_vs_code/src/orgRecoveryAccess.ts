@@ -94,8 +94,8 @@ const CONTEXT_VALUES: Readonly<Record<OrgRecoveryAccess, string>> = {
   admin: 'account-corpAdmin',
   dev: 'account-corpDev',
   enrolled: 'account-corp',
-  // The value every account had before corporate recovery existed. Keeping it byte-identical
-  // matters: every other menu entry on an account row is contributed against it.
+  // The value every account had before corporate recovery existed. The ordinary items of an account row name all five
+  // values (`accountMenus.test.ts`): they were on this one only, and a company account could not even be removed (#611).
   none: 'account',
 };
 

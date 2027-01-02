@@ -41,7 +41,7 @@ async function between(s, frame, first, last, { top = 22, side = 10, bottom = 6 
 }
 
 const SCENES = {
-  'getting-started-empty-view': { world: 'empty', act: async (s, name) => s.shot(name, { part: { ...await s.side.boundingBox(), height: 220 } }) },
+  'getting-started-empty-view': { world: 'empty', act: async (s, name) => s.shot(name, { part: { ...await s.side.boundingBox(), height: 350 } }) },
   'getting-started-first-entry': { world: 'start', act: async (s, name) => {
     await s.row('passwords').click({ button: 'right' });
     await s.wait();

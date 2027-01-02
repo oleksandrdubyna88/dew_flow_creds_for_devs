@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — three things a person could not do (#611)
+
+- **The row of a company account** has the ordinary items too: *Add Folder*, *Set Sync Location…*, *Set Backup Location…*, *Sign Out / Remove Account* and the others. Four of them could not be started for such an account at all. For a role that may not export, the commands that change the sync location and the snapshots are refused, and removing the account leaves the vault on the company server. The VS Code settings for these places are not checked.
+- **Run with Secrets** keeps its terminal open after a command that ended well, until you press Enter. Until now the tab closed at once, with the output in it.
+- **The welcome text** of the empty view is shown. Three rows with nothing in them stood in its place.
+- **Set Sync PIN** on an account row is about that account, and no longer asks which one.
+
 ### Fixed — texts that were not true (#611)
 
 - **My Role and Policy…** and the list of **Set Role…** no longer say that sharing and moving are "not yet applied". They are.
@@ -36,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Every feature has an article**, 67 in all, grouped by what you want to do, in English, Russian, Ukrainian, German and Spanish. Each one was compared with the code; sentences that were no longer true are gone.
 - **Every article has at least one picture**, and three of them move. All of them show an invented vault.
-- **Something does not work?** Paste the message into the search: the help has 324 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
+- **Something does not work?** Paste the message into the search: the help has 326 messages and situations, each with the reason and what to do. Names of your own in the message do not matter.
 - **Copy for an AI** on each article, and **Copy the whole help for an AI** on the first page, so that you can ask your assistant. The same text is `HELP.md` in the repository.
 
 ### Fixed — a MongoDB command cannot hide a letter behind another escape (#519)

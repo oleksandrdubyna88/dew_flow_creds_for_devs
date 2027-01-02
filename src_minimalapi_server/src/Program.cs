@@ -864,13 +864,14 @@ app.MapDelete("/api/vault", async (HttpContext ctx, CancellationToken ct) =>
     // designs: released after the vault delete, a concurrent PUT could recreate the vault before S was
     // removed; released before the registry removal, the same PUT could recreate it and be orphaned by
     // that. The whole account deletion is one serialized unit now. `LoginKeyStore.RemoveAsync` takes no
-    // gate of its own, and neither does `OrgMembersStore.RemoveWhileGateHeld`, because a
+    // gate of its own, and neither does `OrgMembersStore.RemoveIfUntouchedWhileGateHeld`, because a
     // SemaphoreSlim is not re-entrant.
     //
-    // The registry record goes with the vault so the registry cannot outgrow the people it describes.
+    // The registry record goes with the vault so the registry cannot outgrow the people it describes,
+    // unless it holds a decision about the person, which is not the person's to delete, or cannot be read.
     // Not gated on corp mode: a record left behind by a roster since removed is still one to remove,
-    // and where no org/ exists this is one stat and nothing else. Its removal is best-effort and says
-    // so — a record with no vault stays listed until the next DELETE.
+    // and where no org/ exists this is one failed read and nothing else. Its removal is best-effort and
+    // says so — an untouched record that a lock kept stays listed until the next DELETE.
     var keys = app.Services.GetRequiredService<LoginKeyStore>();
     // CancellationToken.None for the continuation, on purpose and as before: once the vault is gone
     // the rest is owed whether or not the client is still listening. A disconnect that cancelled it
@@ -880,7 +881,7 @@ app.MapDelete("/api/vault", async (HttpContext ctx, CancellationToken ct) =>
         async _ =>
         {
             var keyGone = await keys.RemoveAsync(caller.Value.Email, CancellationToken.None);
-            orgMembers.RemoveWhileGateHeld(caller.Value.Email);
+            orgMembers.RemoveIfUntouchedWhileGateHeld(caller.Value.Email);
             return keyGone;
         },
         ct);

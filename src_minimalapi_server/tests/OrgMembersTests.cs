@@ -30,6 +30,25 @@ public sealed class OrgMembersTests
     }
 
     [Fact]
+    public async Task WhatAnAdminDecidedOutlivesTheVault()
+    {
+        // The record went with the vault, and the next sync registered the person as an ordinary member (#620).
+        using var server = Corp.Server();
+        using var alice = server.ClientFor(Alice);
+        await Corp.SyncAsync(alice);
+        var registry = new OrgMembersStore(server.DataDir, NullLogger<OrgMembersStore>.Instance);
+        await registry.UpsertAsync(Alice, r => r with { Role = MemberRole.Dev, Projects = [new("p1", ShareDefaults.None)] }, Corp.Cto, Ct);
+
+        (await alice.DeleteAsync("/api/vault", Ct)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await Corp.SyncAsync(alice);
+
+        var me = await MeAsync(alice);
+        me.GetProperty("role").GetString().Should().Be(MemberRole.Dev);
+        me.GetProperty("policy").GetProperty("export").GetBoolean().Should().BeFalse();
+        me.GetProperty("projects").EnumerateArray().Select(p => p.GetProperty("projectId").GetString()).Should().Equal("p1");
+    }
+
+    [Fact]
     public async Task OrgMeInPersonalModeAnswersCorpModeFalse()
     {
         // And the answer consults nothing. A record left over from a roster since removed — Alice as a

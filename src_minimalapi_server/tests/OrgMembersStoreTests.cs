@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CredsForDevs.Tests.Leftovers;
 using FluentAssertions;
 
@@ -64,6 +65,40 @@ public sealed class OrgMembersStoreTests : IDisposable
     {
         var written = File.GetLastWriteTimeUtc(path);
         File.SetLastWriteTimeUtc(path, (written > previous ? written : previous).AddSeconds(2));
+    }
+
+    [Theory]
+    [InlineData("role", "\"dev\"")]
+    [InlineData("active", "false")]
+    [InlineData("shareDefault", "\"none\"")]
+    [InlineData("loginKeyVersion", "1")]
+    [InlineData("projects", """[{"projectId":"p1","share":"project"}]""")]
+    [InlineData("pendingFolderRemovals", """[{"projectId":"p1","deleteFolder":true,"at":1}]""")]
+    [InlineData("updatedBy", "\"admin@example.com\"")]
+    [InlineData("ofANewerBuild", "1")]
+    [InlineData("schemaVersion", "99")]
+    public async Task ARecordThatSaysAnythingStaysWhenTheVaultGoes(string field, string json)
+    {
+        // One field at a time, the others as the registration wrote them: an operator may edit the file by hand (#620).
+        await _store.InsertIfAbsentAsync(Anna, Ct);
+        var record = JsonNode.Parse(await File.ReadAllTextAsync(RecordPath(Anna), Ct))!.AsObject();
+        record[field] = JsonNode.Parse(json);
+        WriteRaw(Anna, record.ToJsonString());
+
+        _store.RemoveIfUntouchedWhileGateHeld(Anna);
+
+        (await File.ReadAllTextAsync(RecordPath(Anna), Ct)).Should().Be(record.ToJsonString());
+    }
+
+    [Fact]
+    public async Task AnUntouchedRecordGoesWithTheVault()
+    {
+        await _store.InsertIfAbsentAsync(Anna, Ct);
+
+        _store.RemoveIfUntouchedWhileGateHeld(Anna);
+
+        File.Exists(RecordPath(Anna)).Should().BeFalse();
+        _store.Find(Anna).Status.Should().Be(MemberLookup.NotRegistered);
     }
 
     /// <summary>Rewrite the record so that only the mtime could betray the change.</summary>
