@@ -197,7 +197,7 @@ test('a list with more names than were asked for, a longer one than an agent is 
   const list = (inside: string): string => `<ListBucketResult><EncodingType>url</EncodingType>${inside}</ListBucketResult>`;
   const folders = (many: number, name = 'a'): string => `<CommonPrefixes><Prefix>${name}</Prefix></CommonPrefixes>`.repeat(many);
   const end = '<IsTruncated>false</IsTruncated>';
-  const hostile = [list(`${end}${'<a/>'.repeat(100_000)}${folders(40_000)}`), list(`${end}${folders(1, 'a'.repeat(MAX_TEXT))}`), list('<IsTruncated>true</IsTruncated><NextContinuationToken>again</NextContinuationToken>')];
+  const hostile = [list(`${end}${'<a/>'.repeat(100_000)}${folders(40_000)}`), list(`${end}${folders(15, '\u007f'.repeat(4096))}`), list(`${end}${folders(1, '\u007f'.repeat(4_000_000))}`), list('<IsTruncated>true</IsTruncated><NextContinuationToken>again</NextContinuationToken>')];
   for (const body of hostile) {
     const started = Date.now();
     const got = await world({}, 1000, () => answer(200, body)).ask('LIST shop-files after=again');

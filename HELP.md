@@ -2495,12 +2495,12 @@ Then go to **Agent access** and turn on **Usable by agents**. How often VS Code 
 
 ### How to use it
 
-The agent calls `creds_query` with one command, on this computer or on a server through a *Use your vault on a remote host*. The question shows the command, where the request goes and with which account, and what the agent gets.
+The agent calls `creds_query` with one command, on this computer or on a server through a bridge (*Use your vault on a remote host*). The question shows the command, where the request goes and with which account, and what the agent gets.
 
 Through a bridge the agent is not told what the entry is for, so give it the name.
 
 - `LIST my-bucket/reports/` shows one folder: the folders in it, and the files with size and time. `LIST` alone shows all buckets, if the entry is for all.
-- `HEAD my-bucket/reports/june.csv` shows the size, the type and the time.
+- `HEAD my-bucket/reports/june.csv` shows the size, the type, the time and the ETag. The ETag changes with the content: compare it if you read a file in parts.
 - `GET my-bucket/reports/june.csv` gives the text, at most 200 KiB at a time. The answer says how to read on, such as `bytes=204800-`.
 
 Put a name with a space in double quotes. If a list is not complete, the answer gives `after=…`, and the agent repeats the command with it.

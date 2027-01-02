@@ -95,7 +95,8 @@ function must(element: XmlElement | undefined, name: string, shape: RegExp): str
 }
 
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]{5,18}(?:Z|[+-]\d\d:\d\d)$/;
-const NAME = /^[^]+$/;
+/** A key has 1024 bytes, and three times as many letters when it is encoded. To write a name of any length for the agent would stop the editor. */
+const NAME = /^[^]{1,4096}$/;
 
 /** S3 writes a blank as "+" there, and a "+" as %2B. */
 function plainName(text: string): string {

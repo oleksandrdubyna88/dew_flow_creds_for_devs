@@ -20,6 +20,7 @@ it can read all of it.
 
 - [x] SSH hosts, keys, jump hosts and port forwards — connect in one click, never retype
 - [x] Databases — Postgres, MySQL, SQL Server, MongoDB, Redis
+- [x] Cloud storages — Amazon S3, read by an agent that never sees the key
 - [x] VPN profiles — WireGuard and OpenVPN, up and down from the tree
 - [x] Terminal commands and scripts, arguments as rows, variables through the environment
 - [x] Config files kept out of git, read back from code in twenty languages
