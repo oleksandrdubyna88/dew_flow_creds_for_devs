@@ -17,15 +17,15 @@ export const MAX_TEXT = 200 * 1024;
 const STEPS: ReadonlyMap<string, number> = new Map([['..', -1], ['.', 0], ['', 0]]);
 
 /**
- * Whether a name stays below its bucket or container for a reader that tidies paths too. The providers do not, and `a/../b` is a name like any other there; but
+ * Whether a name stays below its bucket or container, and is not that place itself, for a reader that tidies paths too. The providers do not, and `a/../b` is a name like any other there; but
  * `<bucket>/../<other>/x` would be another bucket to a server or a program on the way that does.
  */
 export function staysInside(key: string): boolean {
   let depth = 0;
-  return key.split(/[/\\]/).every((part) => (depth += STEPS.get(part) ?? 1) >= 0);
+  return key.split(/[/\\]/).every((part) => (depth += STEPS.get(part) ?? 1) >= 0) && depth > 0;
 }
 
-export const LEADS_OUT = 'A name whose ".." leads out of where it begins is not asked for.';
+export const LEADS_OUT = 'A name whose ".." leads out of where it begins, or back to that place, is not asked for.';
 
 /** The first and the last byte, both counted from 0. */
 export interface ByteRange {
@@ -110,8 +110,8 @@ function nextWords({ from, total, bytes }: Part): string {
   return next === total ? '' : ` To read on, send the command with bytes=${next}-`;
 }
 
-/** Any text can stand there, and half of a signature with its "/" looks like a type: so the first word is one that types begin with. */
-const TYPE = /^(?:application|audio|binary|font|image|message|model|multipart|text|video)\/[\w.+-]{1,64}(?=;|$)/;
+/** Any text can stand there, a signature that the server repeats too: so the first word is one that types begin with, and the second has no capital letter. */
+const TYPE = /^(?:application|audio|binary|font|image|message|model|multipart|text|video)\/[a-z\d.+-]{1,64}(?=;|$)/;
 
 /** The type that somebody gave the object, without its parameters. */
 export const shownType = (headers: HttpAnswer['headers']): string => TYPE.exec(headers.get('content-type') ?? '')?.[0] ?? 'unknown';
@@ -147,7 +147,14 @@ function shownPart(part: Part, type: string): CloudEnd {
   return { exitCode: 0, stdout: text, stderr: `${size} ${heldWords(part)}${nextWords(part)}` };
 }
 
-const escaped = (sign: string): string => Array.from({ length: sign.length }, (_, at) => `\\u${sign.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+const numberOf = (sign: string): string => Array.from({ length: sign.length }, (_, at) => `\\u${sign.charCodeAt(at).toString(16).padStart(4, '0')}`).join('');
+
+/** Each number once: a server can fill a list of 4 MB with such signs. */
+function escapedIn(text: string): string {
+  const numbers = new Map((text.match(TO_ESCAPE) ?? []).map((sign) => [sign, '']));
+  numbers.forEach((_, sign) => numbers.set(sign, numberOf(sign)));
+  return text.replace(TO_ESCAPE, (sign) => String(numbers.get(sign)));
+}
 
 /** What a person would not see as what it is: a query with one of these is refused (`unreadable`), so a name is written with their numbers. */
 const UNSEEN = String.raw`\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u20e3\u{13441}\u{13442}`;
@@ -160,4 +167,4 @@ const TO_ESCAPE = new RegExp(String.raw`(?! )[\p{Z}${UNSEEN}]`, 'gu');
  * A name or a value as an agent can send it back: as it is, or in quotes as in JSON when it has a blank, a quote or a sign that cannot be seen, or looks like an
  * option. It stays on its line, whatever somebody has called an object.
  */
-export const asWord = (value: string): string => (BARE.test(value) ? value : JSON.stringify(value).replace(TO_ESCAPE, escaped));
+export const asWord = (value: string): string => (BARE.test(value) ? value : escapedIn(JSON.stringify(value)));

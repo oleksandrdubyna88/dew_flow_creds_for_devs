@@ -247,6 +247,12 @@ test('an empty object is an empty answer, and bytes that are no text are not giv
   assert.equal((await w.ask('GET shop-files/photo bytes=99-')).exitCode, 1);
 });
 
+test('a signature that the server repeats as the type of an object is not shown', async () => {
+  const signature = 'kJ3sQ0vXbN7yTz5LmWc2RfHd8uEoPaGi4xSqYt6BnVw';
+  const { stdout } = await world({}, 1000, () => answer(200, '', { 'content-type': `text/${signature}` })).ask('HEAD shop-files/a');
+  assert.match(stdout, /type: unknown/);
+});
+
 // ---- What must not get out, and what is refused ----
 
 /** Every way a value can be written that an error could repeat. */
@@ -260,7 +266,7 @@ test('no error gives away the key or the token, wherever the server repeats them
   const repeated = [...secrets, ...secrets.map(encodeURIComponent)];
   const error = (code: string, id: string): string => `<Error><Code>${code}</Code><Message>${all.join(' ')}</Message><CanonicalRequest>${all.join('\n')}</CanonicalRequest><RequestId>${id}</RequestId></Error>`;
   const bodies = [all.join(' '), error('SignatureDoesNotMatch', 'ID1'), ...repeated.map((secret) => error(secret, secret))];
-  const headers = [{}, ...repeated.map((secret) => ({ 'x-amz-request-id': secret, 'content-type': secret, etag: secret, location: secret }))];
+  const headers = [{}, ...repeated.map((secret) => ({ 'x-amz-request-id': secret, 'content-type': secret, etag: secret, 'last-modified': secret, location: secret }))];
   const answers = [200, 206, 301, 307, 400, 403, 404, 412, 416, 500, 503].flatMap((status) => bodies.flatMap((body) => headers.map((header) => answer(status, body, header))));
   for (const command of ['LIST shop-files', 'HEAD shop-files/a', 'GET shop-files/a bytes=5-9']) {
     for (const said of answers) {
@@ -297,6 +303,7 @@ test('what is not on the list is refused with the right form', () => {
   const refusals: readonly (readonly [string, RegExp])[] = [
     ...['\\u0070', '\\u0444', '\\ud83d\\ude00', '\\\\u007f\\u0041'].map((hidden) => [`GET "demo-reports/${hidden}"`, /as they are/] as const),
     ['GET demo-reports/../other/a', /leads out/],
+    ['GET demo-reports/a/..', /back to that place/],
     ['HEAD demo-reports/a/../../other/a', /leads out/],
     ['GET demo-reports//../other/a', /leads out/],
     ['GET demo-reports/..\\other\\a', /leads out/],
