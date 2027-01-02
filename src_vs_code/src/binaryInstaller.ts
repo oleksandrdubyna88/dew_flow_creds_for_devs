@@ -251,9 +251,10 @@ async function placed(extracted: vscode.Uri, target: vscode.Uri, oldVersion: str
  * Whether these bytes are what the release says they are.
  *
  * <p>Three outcomes and they are not the same. <b>Matched</b> is the ordinary one. <b>Mismatch</b>
- * refuses the install. <b>Unpublished</b> — a release cut before checksums existed, or a network
- * that answered the asset and not the sum — proceeds, because refusing would break installing a
- * real release over a file that was never published; the caller says so out loud.</p>
+ * refuses the install. <b>Unpublished</b>, a release cut before checksums existed (GitHub answers 404),
+ * proceeds, because refusing would break installing a real release over a file that was never published;
+ * the caller says so out loud. A sum that could not be READ is none of these: it refuses, because somebody
+ * who can hold back one answer could otherwise have any file installed.</p>
  */
 async function verify(
   bytes: Uint8Array,
@@ -267,17 +268,27 @@ async function verify(
   return actual === expected ? { kind: 'matched' } : { kind: 'mismatch', expected, actual };
 }
 
-/** The hex digest a `.sha256` file names, or nothing when the release publishes none. */
+/** The checksum could not be told: neither the sum nor the answer that there is none. */
+const unread = (why: string): Error =>
+  new Error(`the checksum of this release could not be read (${why}), so the download was not checked and nothing was installed. Try again`);
+
+/** The hex digest a `.sha256` file names, or nothing when the release publishes none. Throws when that cannot be told. */
 async function publishedSum(sumUrl: string): Promise<string | undefined> {
-  try {
-    const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } });
-    if (!response.ok) {
-      return undefined;
-    }
-    return digestIn(await response.text());
-  } catch {
-    return undefined;
+  const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } }).catch((error: unknown) => {
+    throw unread(describeError(error));
+  });
+  return response.status === 404 ? undefined : digestOf(response);
+}
+
+async function digestOf(response: Response): Promise<string> {
+  if (!response.ok) {
+    throw unread(`HTTP ${response.status}`);
   }
+  const digest = digestIn(await response.text());
+  if (digest === undefined) {
+    throw unread('the answer holds no checksum');
+  }
+  return digest;
 }
 
 /** `tar` reads both a .tar.gz and a .zip, on every platform the matrix builds for; the system's own, by absolute path (`archiveExtract`). */

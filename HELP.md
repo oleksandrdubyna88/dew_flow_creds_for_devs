@@ -2649,7 +2649,7 @@ The extension works inside VS Code only. These programs let a terminal, a script
 
 ### How to set it up
 
-You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot get the checksum, it warns you that the download was not verified, but still installs it.
+You need a network connection to GitHub. There are builds for Windows, Linux and macOS, x64 and arm64. Each download is checked against the checksum of the release. If the two differ, nothing is installed. If VS Code cannot read the checksum, nothing is installed either. Only a release that has no checksum at all is installed with a warning.
 
 ### How to use it
 
@@ -2681,6 +2681,9 @@ Use **Remove creds** before you uninstall the extension. Uninstalling leaves the
 - **Could not install …: the download does not match the checksum this release publishes …**
   - Why: The download was damaged or changed on the way. Nothing was installed.
   - What to do: Try again later, if possible in another network. If it happens again, do not install the file, and report it.
+- **Could not install …: the checksum of this release could not be read (…), so the download was not checked and nothing was installed. Try again**
+  - Why: The file came, but its checksum did not: GitHub was busy, the network failed, or a page of your network answered instead. The file was not checked, so nothing was installed.
+  - What to do: Try again. If it stays, open github.com in a browser first: a hotel or company network may ask you to sign in.
 - **Windows blocks creds.exe or creds-mcp.exe, or the program does not start.**
   - Why: The programs are not signed yet, and Smart App Control blocks unsigned programs.
   - What to do: It is your decision whether unsigned programs may run on that computer. The extension cannot change it. Everything inside VS Code works without these programs.

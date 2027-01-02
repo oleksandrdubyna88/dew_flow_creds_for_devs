@@ -121,12 +121,13 @@ export function installerWorld(product: CredsProduct, rid: CredsRid, failures: F
   return { subject: loadWithVscode<Installer>('../binaryInstaller', vscode, mocks), told };
 }
 
-/** `fetch` answers the asset with fixed bytes and its checksum with the digest of them. */
-export async function withDownload<T>(body: () => Promise<T>): Promise<T> {
+/** `fetch` answers the asset with fixed bytes and its checksum with the digest of them, or with `sum`. */
+export async function withDownload<T>(body: () => Promise<T>, sum?: () => Response): Promise<T> {
   const original = globalThis.fetch;
   const bytes = new TextEncoder().encode('an archive');
   const digest = crypto.createHash('sha256').update(bytes).digest('hex');
-  globalThis.fetch = ((url: string): Promise<Response> => Promise.resolve(String(url).endsWith('.sha256') ? new Response(`${digest}  asset\n`) : new Response(bytes))) as typeof fetch;
+  const answer = (url: string): Response => (url.endsWith('.sha256') ? (sum?.() ?? new Response(`${digest}  asset\n`)) : new Response(bytes));
+  globalThis.fetch = ((url: string): Promise<Response> => later(() => answer(String(url)))) as typeof fetch;
   try {
     return await body();
   } finally {

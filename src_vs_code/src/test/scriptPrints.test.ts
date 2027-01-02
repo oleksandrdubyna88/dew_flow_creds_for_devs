@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { detectSecretPrints } from '../scriptRender';
+
+test('a print is found on every line of a script, and a use of the value is not a print (#611)', () => {
+  const bash = (script: string): string[] => detectSecretPrints(script, ['TOKEN'], 'bash');
+  assert.deepEqual(bash('echo ${TOKEN}'), ['TOKEN']);
+  assert.deepEqual(bash('#!/bin/bash\nset -e\n  echo "the token is ${TOKEN}"\n'), ['TOKEN']);
+  assert.deepEqual(detectSecretPrints('$x = 1\nWrite-Host $env:TOKEN', ['TOKEN'], 'powershell'), ['TOKEN']);
+  assert.deepEqual(bash('echo start\ncurl -H "Auth: ${TOKEN}" https://example.com'), []);
+});
