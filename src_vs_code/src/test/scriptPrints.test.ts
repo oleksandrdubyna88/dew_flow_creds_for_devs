@@ -9,4 +9,6 @@ test('a print is found on every line of a script, and a use of the value is not 
   assert.deepEqual(detectSecretPrints('$x = 1\nWrite-Host $env:TOKEN', ['TOKEN'], 'powershell'), ['TOKEN']);
   assert.deepEqual(bash('echo start\ncurl -H "Auth: ${TOKEN}" https://example.com'), []);
   assert.deepEqual(bash('echo\ncurl -H "Auth: ${TOKEN}" https://example.com'), [], 'an empty echo prints nothing of the next line');
+  assert.deepEqual(bash('printf "busy\r${TOKEN}"'), ['TOKEN'], 'a carriage return inside the text does not end it');
+  assert.deepEqual(detectSecretPrints('Write-Host\u00a0$env:TOKEN', ['TOKEN'], 'powershell'), ['TOKEN'], 'PowerShell takes a no-break space for a space');
 });
