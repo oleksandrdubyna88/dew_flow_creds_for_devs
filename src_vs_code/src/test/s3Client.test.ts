@@ -118,7 +118,7 @@ function world(objects: Readonly<Record<string, Buffer | string>>, pageSize = 10
 
 // ---- Names ----
 
-const NAMES = ['a//b', '..', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt'];
+const NAMES = ['a//b', '...', 'x/../y', './z', '%2F', 'a+b', 'a b', 'what?x=1&y', 'имя/файл.txt', "it's(1)!*", 'quote"back\\slash', 'line\nbreak', '/first', '#1', '\u202Egnp.txt'];
 
 test('a key reaches the server byte for byte, signed, and the name that a list shows can be sent back', async () => {
   const w = world(Object.fromEntries(NAMES.map((name) => [`shop-files/${name}`, `text of ${name}`])));
@@ -279,6 +279,8 @@ test('the account of the owner goes with every request about a bucket', async ()
 
 test('what is not on the list is refused with the right form', () => {
   const refusals: readonly (readonly [string, RegExp])[] = [
+    ['GET demo-reports/../other/a', /leads out/],
+    ['HEAD demo-reports/a/../../other/a', /leads out/],
     ['DELETE shop-files/a version=any', /only reads/],
     ['PUT shop-files/a\ntext', /only reads/],
     ['COPY shop-files/a', /Write one of: LIST/],

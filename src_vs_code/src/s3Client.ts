@@ -1,7 +1,7 @@
 import { type S3Ask, signedForS3 } from './awsSigV4';
 import type { CloudCall, CloudClient, CloudCommand, CloudEnd } from './cloudClient';
 import { ALL, type S3Store, cloudHost, isScopeName } from './cloudStore';
-import { type ByteRange, MAX_TEXT, asWord, askedRange, shownType, textEnd } from './cloudText';
+import { type ByteRange, LEADS_OUT, MAX_TEXT, asWord, askedRange, shownType, staysInside, textEnd } from './cloudText';
 import { type CloudOption, type CloudRefusal, type CloudWords, cloudWords, splitName } from './cloudWords';
 import { type XmlElement, childrenOf, readXml, textOf } from './cloudXml';
 import type { HttpAnswer } from './dbHttp';
@@ -249,13 +249,15 @@ function listCommand({ names: [name], options }: CloudWords): Parsed {
   return isScopeName('s3', scope) ? { gives: 'names', scope, run: locked(scope, (call) => list(call, listingOf(scope, key, after))) } : { refusal: BAD_BUCKET };
 }
 
+const inside = (scope: string, key: string): { readonly scope: string } | CloudRefusal => (staysInside(key) ? { scope } : { refusal: LEADS_OUT });
+
 /** The bucket of an object's name, or why it is none. */
 function bucketOf(name = '', verb: Verb): { readonly scope: string } | CloudRefusal {
   const { scope, key } = splitName(name);
   if (!key) {
     return refused(verb);
   }
-  return isScopeName('s3', scope) ? { scope } : { refusal: BAD_BUCKET };
+  return isScopeName('s3', scope) ? inside(scope, key) : { refusal: BAD_BUCKET };
 }
 
 function headCommand({ names: [name] }: CloudWords): Parsed {

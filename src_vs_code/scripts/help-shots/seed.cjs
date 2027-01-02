@@ -39,6 +39,7 @@ const ENTRIES = [
   entry('e-bastion', 'bastion', 'f-web', 'ssh', { host: 'bastion.example.com', user: 'anna', port: 22, sshKeyEntityId: 'e-key' }),
   entry('e-pg', 'orders', 'f-db', 'db', { dbType: 'postgres', tags: ['prod'], mcp: USE_ONLY }),
   entry('e-mongo', 'catalog', 'f-db', 'db', { dbType: 'mongodb' }),
+  entry('e-s3', 'shop reports', 'f-db', 'db', { dbEngine: 's3', cloudScope: 'shop-reports', cloudSite: 's3.eu-central-1.amazonaws.com, key EXAMPLEKEYID0000', mcp: USE_ONLY }),
   entry('e-t-api', 'api logs', 'f-term', 'terminal', { command: 'kubectl logs', commandArgs: [{ value: '--follow' }, { value: '--tail=100', note: 'the last 100 lines' }, { value: 'deploy/api' }], commandNote: 'The log of the shop API' }),
   entry('e-t-web', 'web dev server', 'f-term', 'terminal', { command: 'npm run dev', commandNote: 'The shop on this computer' }),
   entry('e-t-tests', 'tests', 'f-term', 'terminal', { command: 'npm test', commandArgs: [{ value: '-- --watch' }] }),
@@ -85,6 +86,7 @@ async function seed(storage, { stored, folders }, world) {
   for (const [entity, value] of Object.entries(FIELDS)) await storage.setFields(id, entity, value);
   await storage.setPrivateKey(id, 'e-key', stored(newKey()));
   await storage.setVpnConfig(id, 'e-vpn', stored(WG));
+  await storage.setDbConnection(id, 'e-s3', stored('s3://EXAMPLEKEYID0000:example-only@eu-central-1/shop-reports'));
   await storage.setDbConnection(id, 'e-pg', stored('postgresql://shop:example-only@db.example.com:5432/orders'));
   await storage.setDbConnection(id, 'e-mongo', stored('mongodb://shop:plain-Tulip-77-Harbour@catalog.example.com:27017/catalog'));
   await storage.setTotp(id, 'e-aws', stored('otpauth://totp/Example:anna@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example'));

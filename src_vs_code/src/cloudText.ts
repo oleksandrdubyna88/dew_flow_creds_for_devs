@@ -13,6 +13,17 @@ import type { HttpAnswer } from './dbHttp';
 /** The most bytes of one answer: an agent is shown 256 KB at most, and the rest would be cut without a word. */
 export const MAX_TEXT = 200 * 1024;
 
+/**
+ * Whether a name stays below its bucket or container for a reader that tidies paths too. The providers do not, and `a/../b` is a name like any other there; but
+ * `<bucket>/../<other>/x` would be another bucket to a server or a program on the way that does.
+ */
+export function staysInside(key: string): boolean {
+  let depth = 0;
+  return key.split('/').every((part) => (depth += part === '..' ? -1 : Number(part !== '.')) >= 0);
+}
+
+export const LEADS_OUT = 'A name whose ".." leads out of where it begins is not asked for.';
+
 /** The first and the last byte, both counted from 0. */
 export interface ByteRange {
   readonly from: number;
