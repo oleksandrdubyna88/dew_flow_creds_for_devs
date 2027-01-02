@@ -122,7 +122,7 @@ function rowsFor(adding: AddingTo, known: readonly AuthenticatorItem[]): readonl
   const keys = keyItems(known).map((item): Row => ({
     label: securityKeyName(item.label),
     detail: 'You use it on other entries already.',
-    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => (item.label === undefined ? newKey(adding, known) : registeredKey(adding, item.label))),
+    run: () => again(adding, 'cross-platform', [item.id], { label: item.label }, () => newKey(adding, known)), // under a name of its own: the entries still carry the one that did not answer
   }));
   const another: Row = { label: 'Another security key…', detail: 'Registers a new one. Two touches the first time.', run: () => newKey(adding, known) };
   return [...(helloWorksHere() ? [hello] : []), ...keys, another];

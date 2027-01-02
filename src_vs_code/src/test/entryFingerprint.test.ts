@@ -360,16 +360,19 @@ test('what an authenticator is asked with stays the same in every version: anoth
   assert.equal(entryPrfInput('some-account').toString('hex'), '716fdf3560a0cd70a7350e01e2145b24982c536ac00002ce660f0e3e9da3b50c');
 });
 
-test('a known key that does not answer is never registered again by itself', async () => {
+test('a known key that does not answer is never registered again by itself, and then not under the name of the one it has', async () => {
   const on = disk(await entryWith([BLUE]));
   const browser = new Browser();
   const p = personAt(on, browser);
-  p.types.push(PIN);
+  p.types.push(PIN, 'Green key');
   p.picks.push('Security key');
   p.s.modalAnswers.push('Try Again', 'Register Again');
   await p.w.authenticators.addToEntry(nodeOf(p), depsOf(p));
   assert.deepEqual(browser.pages.map(({ op }) => op), ['authenticate', 'authenticate', 'register']);
   assert.deepEqual(await idsIn(on), ['blue', 'new-key3']);
+  p.w.session.forgetAllPins();
+  await open(p); // dismissed: what the list shows is the point
+  assert.deepEqual(p.lists.at(-1)?.rows, ['Security key "Blue key"', 'Security key "Green key"', 'Enter the PIN']);
 
   p.s.warnings.length = 0;
   p.types.push(PIN);
