@@ -39,7 +39,8 @@ test('a checksum that is missing or cannot be read refuses the install and keeps
   const target = oldInstall(world.subject, h);
   const install = (sum: () => Response): Promise<unknown> => withDownload(() => world.subject.performInstall(h, CREDS_CLI, RID, VERSION), sum);
 
-  const unread = [(): Response => new Response('Not Found', { status: 404 }), (): Response => new Response('busy', { status: 503 }), (): Response => new Response('<html>Sign in to this network</html>'), (): Response => { throw new Error('connection reset'); }];
+  const unread = [(): Response => new Response('Not Found', { status: 404 }), (): Response => new Response('busy', { status: 503 }), (): Response => new Response('<html>Sign in to this network</html>'), (): Response => { throw new Error('connection reset'); },
+    (): Response => new Response(new ReadableStream({ start: (c): void => c.error(new Error('terminated')) }))];
   for (const sum of unread) {
     await assert.rejects(install(sum), /checksum of this release could not be read \(.+\), so the download was not checked and nothing was installed/);
   }

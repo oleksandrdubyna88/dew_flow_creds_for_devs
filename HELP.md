@@ -2682,7 +2682,7 @@ Use **Remove creds** before you uninstall the extension. Uninstalling leaves the
   - Why: The download was damaged or changed on the way. Nothing was installed.
   - What to do: Try again later, if possible in another network. If it happens again, do not install the file, and report it.
 - **Could not install …: the checksum of this release could not be read (…), so the download was not checked and nothing was installed. Try again**
-  - Why: The file came, but its checksum did not: GitHub was busy, the network failed, or a page of your network answered instead. The file was not checked, so nothing was installed.
+  - Why: VS Code could not read a checksum for the file: it may be missing, the request failed, or a page of your network answered instead of GitHub. The file was not checked, so nothing was installed.
   - What to do: Try again. If it stays, open github.com in a browser first: a hotel or company network may ask you to sign in.
 - **Windows blocks creds.exe or creds-mcp.exe, or the program does not start.**
   - Why: The programs are not signed yet, and Smart App Control blocks unsigned programs.

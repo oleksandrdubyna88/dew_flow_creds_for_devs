@@ -257,13 +257,14 @@ const unread = (why: string): Error =>
 
 /** The hex digest a `.sha256` file names. */
 async function publishedSum(sumUrl: string): Promise<string> {
-  const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } }).catch((error: unknown) => {
+  const notRead = (error: unknown): never => {
     throw unread(describeError(error));
-  });
+  };
+  const response = await fetch(sumUrl, { headers: { 'User-Agent': 'creds-for-devs' } }).catch(notRead);
   if (!response.ok) {
     throw unread(`HTTP ${response.status}`);
   }
-  const digest = digestIn(await response.text());
+  const digest = digestIn(await response.text().catch(notRead)); // the line can also drop in the middle of the answer
   if (digest === undefined) {
     throw unread('the answer holds no checksum');
   }

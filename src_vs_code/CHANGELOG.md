@@ -6,10 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — a download is installed only when it was checked, and a script that prints a secret is noticed on every line (#611)
+### Fixed — a download is installed only when it was checked, and a print of a secret is noticed on every line of a script (#611)
 
 - **Install creds** and **Install the MCP Server…** stop when the checksum of the release cannot be read. Until now they installed the file with a warning.
-- The question before a script that prints a secret looked at the first line only. It now looks at every line.
+- The question before a script that prints a secret missed a print at the start of a later line, in Bash and PowerShell.
 
 ### Changed — the help covers everything the product does, with pictures, and finds an answer from a pasted error message (#610)
 

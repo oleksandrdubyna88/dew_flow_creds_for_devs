@@ -8,4 +8,5 @@ test('a print is found on every line of a script, and a use of the value is not 
   assert.deepEqual(bash('#!/bin/bash\nset -e\n  echo "the token is ${TOKEN}"\n'), ['TOKEN']);
   assert.deepEqual(detectSecretPrints('$x = 1\nWrite-Host $env:TOKEN', ['TOKEN'], 'powershell'), ['TOKEN']);
   assert.deepEqual(bash('echo start\ncurl -H "Auth: ${TOKEN}" https://example.com'), []);
+  assert.deepEqual(bash('echo\ncurl -H "Auth: ${TOKEN}" https://example.com'), [], 'an empty echo prints nothing of the next line');
 });
