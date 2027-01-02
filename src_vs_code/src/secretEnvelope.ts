@@ -278,6 +278,7 @@ export async function unlockWithEntryKey(envelope: SecretEnvelope, key: EntryKey
     return undefined;
   }
   const value = await openBlobAsync(lock.sealed, key.text());
+  key.mustBeHeld(); // locked again while it opened: what was asked for before the lock is not handed out after it
   return typeof value === 'string' ? value : '';
 }
 

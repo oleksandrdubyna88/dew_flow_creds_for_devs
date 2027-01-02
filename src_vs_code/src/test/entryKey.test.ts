@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Opener } from '../entryKey';
+import { EntryKey, EntryKeyForgotten, type Opener } from '../entryKey';
 import type { EntryWriter } from '../entryWriter';
-import { withKeyWraps } from '../secretEnvelope';
+import { lockSecret, lockWithEntryKey, readSecret, unlockWithEntryKey, withKeyWraps } from '../secretEnvelope';
 import { carried, stored } from '../storedSecret';
 import { mergeProfiles } from '../syncMerge';
 import { ProtectionConflict, conflictNotice, keepProtectionLosers } from '../syncProtection';
@@ -507,6 +507,19 @@ test('a removal of the protection that a lock overtook opens nothing: no wrong P
     await assert.rejects(w.pin.unprotectEntity(w.storage, ACCOUNT, ENTRY, key, { since: w.session.pinEpoch() }), /locked/, `a lock during reading ${lockAt}`);
     assert.equal(on.copies.length, writes, `written although the lock came during reading ${lockAt}`);
   }
+});
+
+test('a value that is being opened with the key when the vault locks is not handed out after the lock', async () => {
+  const wrap = lockOf(await lockSecret('any', ACCOUNT, '2468')).wrap as never;
+  const key = new EntryKey(Buffer.alloc(32, 7), { wrap }, 0);
+  const read = readSecret(stored(await lockWithEntryKey('hunter2', key)));
+  assert.ok(read.kind === 'locked');
+  assert.equal(await unlockWithEntryKey(read.envelope, key), 'hunter2', 'precondition: the key opens it');
+
+  const opening = unlockWithEntryKey(read.envelope, key);
+  key.forget();
+
+  await assert.rejects(opening, EntryKeyForgotten);
 });
 
 test('a lock after a save, a restore or a removal was prepared with the key stops it; one in the middle of the writing leaves one header', async () => {
