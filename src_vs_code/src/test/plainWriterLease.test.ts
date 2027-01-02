@@ -128,7 +128,7 @@ test('writerForNew over an unreadable tree takes the re-checked road — an unkn
   const written: string[] = [];
   const storage = await vault({ password: 'old pw' }, written);
   await protectedElsewhere(storage);
-  storage.metadataFault = 'the tree could not be read (simulated)';
+  Object.defineProperty(storage, 'metadataFault', { value: 'the tree could not be read (simulated)' });
   // What a fault does to every node read (storageManager.nodePresence: 'a metadataFault makes every node read as missing').
   storage.getNode = () => undefined;
   written.length = 0;

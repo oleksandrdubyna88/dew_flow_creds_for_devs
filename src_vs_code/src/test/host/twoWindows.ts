@@ -2,12 +2,14 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { restoreFromBackup } from '../../backupManager';
 import { BlockedAccounts } from '../../blockedAccounts';
 import { closeStorage, openStorage } from '../../sharedStateWiring';
 import { stored } from '../../storedSecret';
 import type { StoredAccount } from '../../types';
 import { VaultKeys } from '../../vaultKeys';
 import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
+import { fill, whole } from '../restoreValues';
 
 /**
  * One window of `scripts/run-two-windows.cjs` (#464): a small extension that holds the REAL lock, its REAL wiring, the editor's REAL
@@ -17,7 +19,7 @@ import { lockPlace, wireSharedLock } from '../../vaultLockWiring';
  */
 interface Order {
   readonly id: number;
-  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit' | 'saveEntry' | 'openRow' | 'names' | 'newPassword' | 'password';
+  readonly op: 'unlock' | 'quiet' | 'lock' | 'state' | 'forgetPin' | 'hasPin' | 'quit' | 'saveEntry' | 'openRow' | 'names' | 'newPassword' | 'password' | 'fill' | 'copy' | 'restore' | 'whole';
 }
 
 const given = (name: string): string => process.env[name] ?? '';
@@ -33,7 +35,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const log = { info: (_: string, line: string) => note(line), warn: (_: string, line: string) => note(line), error: (_: string, line: string) => note(line) };
   let asked = 0;
   // The person at the keyboard: `vscode` hands every extension an object of its own, so nobody else's box is answered.
-  Object.assign(vscode.window, { showInputBox: () => ((asked += 1), Promise.resolve(pin)) });
+  const errors: string[] = [];
+  const carried = path.join(orders, 'carried.enc');
+  Object.assign(vscode.window, {
+    showInputBox: () => ((asked += 1), Promise.resolve(pin)),
+    showOpenDialog: () => Promise.resolve([vscode.Uri.file(carried)]),
+    showErrorMessage: (text: string) => Promise.resolve(void errors.push(text)),
+  });
+  // And the sign-in, which no runner can do: that a real one works after a reinstall is not shown here (#632).
+  Object.assign(vscode.authentication, { getSession: () => Promise.resolve({ account: { id: account.accountId } }) });
 
   const storage = path.join(orders, 'storage');
   fs.mkdirSync(storage, { recursive: true });
@@ -64,6 +74,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     password: () => Promise.resolve(shared.storage.getPassword(account.accountId, 'A')),
     names: () => Promise.resolve(shared.storage.getNodes(account.accountId).map((node) => node.name).sort()),
+    fill: () => fill(shared.storage, account.accountId),
+    copy: async () => {
+      const key = await keys.unlock(account, content, { interactive: true, ownVault: true });
+      fs.writeFileSync(carried, await keys.encrypt(await shared.storage.exportBundle(account.accountId), key!, account, undefined));
+    },
+    restore: async () => (await restoreFromBackup(shared.storage, keys, () => undefined), errors),
+    whole: () => whole(shared.storage, account.accountId),
     quit: () => Promise.resolve(void setTimeout(() => void vscode.commands.executeCommand('workbench.action.quit'), 50)),
   };
   const answer = (id: number, said: { value: unknown } | { error: string }): void => {

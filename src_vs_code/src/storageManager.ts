@@ -29,7 +29,7 @@ import { EntityCreate, createEntityWithSecrets } from './entityWrite';
 import { CleanupPort, clearSecretsPending, isEmptyPending, markSecretsPending, parsePendingCleanup, finishBeforeReuse, removeWithIntent, resumePending } from './pendingCleanup';
 import { StoredSecret, carried, stored, storedRead } from './storedSecret';
 import { QuarantineStore, forgetHeld, quarantineStore } from './rotationQuarantine';
-import { dropVanishedHistory, dropVanishedSecrets, readSecretMaps, secretMapsOf, storeSecretMaps } from './secretMaps';
+import { dropVanishedHistory, dropVanishedSecrets, readSecretMaps, secretMapsOf, incomingMaps, storeSecretMaps } from './secretMaps';
 import { attachmentSecretKey, configSecretKey, dbConnSecretKey, entitySecretKeys, fieldsSecretKey,
   imageSecretKey, notesSecretKey, paymentSecretKey, privateKeySecretKey, secretKey, totpSecretKey,
   secondSecretKey, vpnConfigSecretKey } from './secretKeys';
@@ -164,12 +164,15 @@ export class StorageManager implements vscode.Disposable {
    * activation path to surface. Reading a faulted slot yields an empty tree, never a throw:
    * an unreadable cache must not take the whole extension down.
    */
-  metadataFault: string | undefined;
+  get metadataFault(): string | undefined {
+    return [...this.faults.values()][0];
+  }
+  /** By account: only a whole new tree, which a restore brings, ends the fault of an account. A single write over an unreadable tree does not (#632). */
+  private readonly faults = new Map<string, string>();
 
   /**
    * Load or mint the device key, then seal any plaintext node slots left by earlier versions.
-   * Runs once, awaited by `activate` before anything reads a tree — reads that raced a
-   * migration would see a slot flip identity mid-render.
+   * Runs once, awaited by `activate` before anything reads a tree: a read that raced a migration would see a slot flip identity mid-render.
    */
   // eslint-disable-next-line complexity
   async init(): Promise<void> {
@@ -183,13 +186,7 @@ export class StorageManager implements vscode.Disposable {
     for (const account of this.getAccounts()) {
       const slot = nodesKey(account.accountId);
       const raw = this.globalState.get<unknown>(slot);
-      // Probe every sealed slot now rather than on the first read. `metadataFault` used to be
-      // set lazily by openNodesSlot, so activation read it before anything had opened a slot
-      // and the warning could never fire — and sync would learn of the fault only by producing
-      // an empty tree.
-      if (isSealedMetadata(raw)) {
-        this.openNodesSlot(account.accountId, raw);
-      }
+      this.openNodesSlot(account.accountId, raw); // now, not on the first read: activation and sync must know of a fault before they read an empty tree
       if (Array.isArray(raw)) {
         // Legacy plaintext: seal in place. A sealed or absent slot is left exactly as it is —
         // migration must never be the thing that overwrites a slot it could not read.
@@ -206,17 +203,15 @@ export class StorageManager implements vscode.Disposable {
       return raw; // legacy plaintext, or nothing stored yet
     }
     if (this.metadataKey === undefined) {
-      this.metadataFault =
-        'The credential tree is sealed and init() has not run — this is a wiring bug, not data loss.';
+      this.faults.set(accountId, 'The credential tree is sealed and init() has not run — this is a wiring bug, not data loss.');
       return [];
     }
     try {
       return openMetadata(raw, this.metadataKey, nodesKey(accountId));
     } catch (error) {
-      this.metadataFault =
-        error instanceof MetadataError && error.kind === 'wrong-key'
-          ? 'The local credential cache could not be opened with this machine’s device key (the OS keychain was reset or restored). The tree will repopulate from the next sync; secrets in the keychain are unaffected.'
-          : 'The local credential cache is corrupted and was ignored. The tree will repopulate from the next sync.';
+      this.faults.set(accountId, error instanceof MetadataError && error.kind === 'wrong-key'
+        ? 'The local credential cache could not be opened with this machine’s device key (the OS keychain was reset or restored). The tree will repopulate from the next sync; secrets in the keychain are unaffected.'
+        : 'The local credential cache is corrupted and was ignored. The tree will repopulate from the next sync.');
       return [];
     }
   }
@@ -926,7 +921,7 @@ export class StorageManager implements vscode.Disposable {
     // vault; an ordinary uuid is passed through untouched, which is what keeps a sync cycle
     // from renaming a whole tree every time it runs.
     const bundle = await rememberedQuarantine(this.globalState, accountId, incoming, () => StorageManager.newId());
-    const maps = secretMapsOf(bundle);
+    const maps = incomingMaps(bundle);
     // Rule A applied to a restore (`orphanSweep.ts`); this path had it backwards in BOTH halves.
     // Vanished ids come from the OLD tree, which after `saveTree` is no longer there to iterate.
     const before = this.getNodes(accountId).filter((n) => n.type === 'entity').map((n) => n.id);
@@ -943,6 +938,7 @@ export class StorageManager implements vscode.Disposable {
     // Stored notes are authoritative; a legacy plaintext copy is dropped.
     const nodes = bundle.nodes.map((n) => ({ ...n, children: undefined, details: n.details?.notes === undefined ? n.details : { ...n.details, notes: undefined } }));
     await this.saveTree(accountId, { nodes, tombstones: bundle.tombstones ?? {}, horizon: bundle.horizon ?? {} });
+    this.faults.delete(accountId); // this whole tree is new (#632)
     await dropVanishedSecrets(this.secrets, accountId, before, maps, keySlot);
     await dropVanishedHistory(this.secrets, accountId, vanishing);
     await forgetHeld(this, accountId, vanishing); // a removed entry's held rotation: no bundle carries it, no tombstone names it

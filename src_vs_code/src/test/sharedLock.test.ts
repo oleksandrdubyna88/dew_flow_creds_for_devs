@@ -46,7 +46,7 @@ test('an unlock by PIN in one window opens the others without asking anybody, an
 test('a lock in one window locks the others before any message reaches them, and outlives a restart', async (t) => {
   const pc = computer(t);
   const { A, B, content } = await twoOpen(pc);
-  assert.ok(await B.keys.unlock(ACCOUNT, content, { interactive: false }), 'the fixture: B opened the vault with the saved PIN');
+  assert.ok(await B.keys.unlock(ACCOUNT, content, { interactive: false, ownVault: true }), 'the fixture: B opened the vault with the saved PIN');
   const held = B.cache.get(ACCOUNT.accountId);
 
   A.keys.lock();
