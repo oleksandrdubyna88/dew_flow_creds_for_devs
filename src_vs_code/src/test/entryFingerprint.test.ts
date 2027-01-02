@@ -89,8 +89,8 @@ interface Person {
   readonly types: (string | undefined)[];
   /** The start of the row pressed in each list, in order; a list with nothing queued is dismissed. */
   readonly picks: string[];
-  /** Runs while a list is open. */
-  readonly during: { list: () => void; progress: () => void };
+  /** Runs while a list is open, and at each report of a progress message; `cancelled`: the person pressed Cancel on it. */
+  readonly during: { list: () => void; progress: () => void; cancelled: boolean };
 }
 
 const PLATFORM = process.platform;
@@ -102,7 +102,7 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
   const types: (string | undefined)[] = [];
   const picks: string[] = [];
   const lists: Shown[] = [];
-  const during = { list: (): void => undefined, progress: (): void => undefined };
+  const during = { list: (): void => undefined, progress: (): void => undefined, cancelled: false };
   const vscode = clickVscode(types, s);
   Object.assign(vscode.window as object, {
     showQuickPick: (rows: { label: string }[], options: { title: string; placeHolder?: string }) => {
@@ -111,7 +111,7 @@ function personAt(on: Disk, browser = new Browser(), platform = 'win32', own: re
       const wanted = picks.shift();
       return Promise.resolve(wanted === undefined ? undefined : (rows.find(({ label }) => label.startsWith(wanted)) ?? assert.fail(`no row ${wanted} in ${JSON.stringify(rows)}`)));
     },
-    withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => during.progress() }, { isCancellationRequested: false, onCancellationRequested: () => undefined }),
+    withProgress: (_o: unknown, task: (p: unknown, t: unknown) => unknown) => task({ report: () => during.progress() }, { get isCancellationRequested() { return during.cancelled; }, onCancellationRequested: () => undefined }),
   });
   Object.assign(vscode, { Uri: { parse: (url: string) => url } });
   Object.assign(vscode.env as object, {
@@ -441,7 +441,9 @@ test('after a removal the old key opens nothing in a new window and the PIN stil
     p.s.modalAnswers.splice(0, 9, answer);
     await p.w.authenticators.removeFromEntry(nodeOf(p), depsOf(p));
   };
+  await openByPin(p.w); // the entry is open: its PIN is asked all the same
   await remove('not-the-pin', 'Remove');
+  assert.deepEqual([p.s.boxes, p.s.modalDetails.length], [1, 0], 'an open entry was not asked for its PIN, or a wrong one led to the question');
   await remove(PIN, undefined);
   assert.deepEqual(await idsIn(on), ['my-hello', 'blue'], 'a wrong PIN or a No took them away');
   assert.match(p.s.modalDetails[0], /^This computer \(Windows Hello\) and "Blue key" will no longer open it\. The PIN stays\. Old backups still open with them\./);
@@ -574,6 +576,21 @@ test('a vault locked while a folder\'s PIN is being checked counts no wrong PIN'
   assert.equal(reports, 2);
   assert.match(p.s.warnings.join(), /locked/);
   assert.deepEqual([ENTRY, 'e2', 'odd'].map((id) => wrongOn(p, id)), [0, 0, 0]);
+});
+
+test('a folder\'s PIN check that the person cancels counts a wrong PIN on the entries it had tried, or a cancel would make guesses free', async () => {
+  const browser = new Browser();
+  const p = personAt(disk(await folderOf()), browser);
+  p.types.push('nobody has it');
+  let reports = 0;
+  p.during.progress = () => {
+    reports += 1;
+    p.during.cancelled = reports === 2; // pressed while the second entry is about to be tried
+  };
+  await p.w.authenticators.AUTHENTICATOR_COMMANDS['credSshManager.addAuthenticatorToFolder'](nodeOf(p, 'f'), depsOf(p));
+  const wrong = [ENTRY, 'e2', 'odd'].map((id) => wrongOn(p, id));
+  assert.equal(wrong.reduce((sum, one) => sum + one, 0), 1, JSON.stringify(wrong));
+  assert.deepEqual([p.lists.length, browser.pages.length], [0, 0]);
 });
 
 test('a lock in the middle of a folder run stops it with the count, and running it again does the rest', async () => {
